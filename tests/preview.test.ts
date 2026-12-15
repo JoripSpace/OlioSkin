@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import app from '../cms/extensions/preview.ts'
@@ -6,6 +7,7 @@ import { midnight } from '../cms/extensions/preview-config.ts'
 
 test('체험판 접수, 조회 권한, 중복 예약 방지 및 자정 초기화', async () => {
  const {db,sqlite,close}=memoryD1(true)
+ sqlite.exec(readFileSync('cms/extensions/preview.sql','utf8'))
  const env={DB:db,SESSION_HASH_SALT:crypto.randomUUID(),DATA_ENCRYPTION_KEY:crypto.randomUUID()}
  const ctx={waitUntil(){}}
  const origin='https://example.test'
@@ -19,6 +21,7 @@ test('체험판 접수, 조회 권한, 중복 예약 방지 및 자정 초기화
  assert.equal(login.status,303)
  cookie=login.headers.get('set-cookie').split(';')[0]
  assert.equal(q('SELECT role FROM admin_accounts').role,'viewer')
+ assert.equal((await call('/api/admin/modules')).status,404)
  if(!stay){
   const {data}=await (await call('/api/cms/v1/forms/consultation')).json()
   const r=await call('/api/cms/v1/forms/consultation/submissions',{version:data.version,consent:true,values:Object.fromEntries(data.fields.map(f=>[f.key,f.options[0]]))})

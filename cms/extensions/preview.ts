@@ -58,7 +58,7 @@ app.get('*', async c => {
   const path = c.req.path
   if (path === '/admin/login' || path === '/admin/') return c.redirect('/admin')
   if (path.startsWith('/admin') || path.startsWith('/api/admin')) {
-    if (!cmsPages.has(path) && !/^\/admin\/boards\/(story|brand|reviews)$/.test(path)
+    if (!/^\/admin\/shop\/orders\/[a-f0-9]{32}$/.test(path) && !cmsPages.has(path) && !/^\/admin\/boards\/(story|brand|reviews)$/.test(path)
       && !/^\/admin\/forms\/submissions\/[a-f0-9]{32}$/.test(path)) return c.notFound()
     const actor = await readAdminSession(c)
     if (!actor || actor.username !== previewUser || actor.role !== 'viewer') {
@@ -72,7 +72,17 @@ app.get('*', async c => {
     '/assets/admin.css', '/assets/admin.js', '/assets/admin-speculation-rules.json', '/assets/quill.js',
     '/api/cms/v1/forms/consultation','/api/cms/v1/products','/api/cms/v1/bookings','/api/cms/v1/bookings/products/sodam/availability'].includes(path)
     && !/^\/api\/cms\/v1\/boards\/(story|brand|reviews)\/posts$/.test(path)) return c.notFound()
-  return cms.fetch(c.req.raw, c.env, c.executionCtx)
+  const res = await cms.fetch(c.req.raw, c.env, c.executionCtx)
+  if (!path.startsWith('/admin/') || !res.headers.get('content-type')?.includes('text/html') || typeof HTMLRewriter === 'undefined') return res
+  return new HTMLRewriter()
+    .on('a[href^="/admin/shop"]', { element(el) {
+      const href = (el.getAttribute('href') || '').split('?')[0]
+      if (cmsPages.has(href) || /^\/admin\/shop\/orders\/[a-f0-9]{32}$/.test(href)) return
+      if (href.startsWith('/admin/shop/products/')) el.removeAttribute('href')
+      else el.remove()
+    }})
+    .on('form[method="post"] button', { element(el) { el.setAttribute('disabled','') } })
+    .transform(res)
 })
 
 app.post('/api/admin/logout', c => cms.fetch(c.req.raw, c.env, c.executionCtx))

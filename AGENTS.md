@@ -129,4 +129,3 @@ The JoripSpace project is stored in `.joripspace/project`.
 For CLI sessions: Use the installed JoripSpace CLI for JoripSpace infrastructure, domains, and deployment. Do not configure or wait for MCP. For an existing MCP session, use its advertised tools and the web handoffs described above.
 
 <!-- joripspace:end -->
-
