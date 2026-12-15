@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "181733bf736bfac9a315dca3de4e365b3f3407bb",
+  "template": "jorip-cms",
+  "templateVersion": "2.0.0-dev",
+  "cmsApiVersion": "v1",
+  "compatibility": "managed",
+  "frontendMode": "integrated",
+  "manifest": "template.manifest.json",
+  "projectConfig": "cms/cms.config.ts",
+  "managedSource": [
+    "src/admin",
+    "src/cms",
+    "src/lib",
+    "src/platform",
+    "src/shared"
+  ],
+  "projectOwned": [
+    "cms/cms.config.ts",
+    "cms/extensions",
+    "site",
+    "frontend"
+  ],
+  "generated": [
+    "cms/generated"
+  ]
+}

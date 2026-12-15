@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "template": "jorip-cms",
+  "runtime": "hono-cloudflare-workers",
+  "api": {
+    "version": "v1",
+    "basePath": "/api/cms/v1"
+  },
+  "bindings": [
+    "DB",
+    "STORAGE",
+    "SESSION_HASH_SALT",
+    "DATA_ENCRYPTION_KEY"
+  ],
+  "optionalBindings": [
+    "EMAIL_DELIVERY_MODE",
+    "EMAIL_WEBHOOK_URL",
+    "EMAIL_WEBHOOK_TOKEN",
+    "PAYMENT_WEBHOOK_SECRET",
+    "NICEPAY_TEST_MERCHANT_KEY",
+    "NICEPAY_LIVE_MERCHANT_KEY"
+  ],
+  "modules": [
+    "users",
+    "posts",
+    "media",
+    "shop",
+    "lms",
+    "operations",
+    "forms"
+  ],
+  "dependencies": {
+    "shop": [
+      "media"
+    ],
+    "lms": [
+      "users"
+    ]
+  },
+  "ownership": {
+    "managedPaths": [
+      "src/admin/**",
+      "src/cms/**",
+      "src/lib/**",
+      "src/platform/**",
+      "src/shared/**",
+      "src/modules/lms/admin.ts",
+      "src/modules/lms/service.ts",
+      "src/modules/operations/admin.ts",
+      "src/modules/posts/**",
+      "src/modules/shop/admin.ts",
+      "src/modules/shop/domain.ts",
+      "src/modules/shop/extensions.ts",
+      "src/modules/shop/operations-admin.ts",
+      "src/modules/shop/operations.ts",
+      "src/modules/shop/payment.ts",
+      "src/modules/shop/schema.ts",
+      "src/modules/shop/service.ts",
+      "src/modules/shop/settings.ts",
+      "src/modules/shop/booking/**",
+      "src/modules/users/admin.ts",
+      "src/modules/users/meta.ts",
+      "src/security.ts",
+      "src/types.ts",
+      "src/vendor/quill.ts",
+      "cms/AGENTS.md",
+      ".joripspace/cms-template.json",
+      "scripts/cms-doctor.mjs",
+      "scripts/cms-template-contract.mjs",
+      "migrations/**",
+      "src/modules/forms/**",
+      "src/modules/lms/access.ts",
+      "src/modules/lms/delivery.ts",
+      "src/modules/lms/grants.ts",
+      "src/modules/lms/sales.ts",
+      "src/modules/shop/admin-orders.ts",
+      "src/modules/shop/digital.ts",
+      "src/modules/shop/course-pass-client.ts",
+      "src/modules/shop/course-passes.ts",
+      "src/modules/shop/commerce-admin.ts",
+      "src/modules/shop/access-admin-view.ts",
+      "src/modules/shop/admin-order-entry.ts",
+      "src/modules/shop/admin-order-entry-client.ts",
+      "src/modules/shop/entitlements.ts",
+      "src/modules/lms/assessment.ts",
+      "src/modules/lms/learning-admin.ts"
+    ],
+    "projectOwnedPaths": [
+      "site/**",
+      "frontend/**",
+      "cms/cms.config.ts",
+      "cms/extensions/**",
+      "src/index.ts",
+      "src/site.ts",
+      "src/styles.ts",
+      "src/client.ts",
+      "src/site-config.ts",
+      "src/public/**",
+      "src/modules/lms/public.ts",
+      "src/modules/shop/public.ts",
+      "src/modules/users/public.ts"
+    ],
+    "generatedPaths": [
+      "cms/generated/**"
+    ]
+  },
+  "updatePolicy": {
+    "requiresGitHistory": true,
+    "overwriteProjectOwnedPaths": false,
+    "migrations": "append-only",
+    "conflictStrategy": "stop-and-report",
+    "ejectSupported": true
+  }
+}

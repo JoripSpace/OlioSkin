@@ -1,0 +1,7 @@
+.env.joripspace
+node_modules/
+dist/
+.dev.vars
+.wrangler/
+.joripspace/
+frontend/generated.ts

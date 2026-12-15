@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "slug": "olio-skin",
+  "name": "올리오",
+  "version": "1.0.0",
+  "description": "세안부터 보습까지, 매일 손이 가는 올리브 스킨케어",
+  "category": "shopping",
+  "source_root": ".",
+  "default_ref": "main",
+  "manifest_path": "joripspace-template.json"
+}

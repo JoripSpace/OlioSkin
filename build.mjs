@@ -1,0 +1,16 @@
+
+import {build} from 'esbuild'
+import {readFileSync,writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+const assets={}
+let page=readFileSync('frontend/index.html','utf8')
+function add(name,bytes,type){
+ const version=createHash('sha1').update(bytes).digest('hex').slice(0,10)
+ assets['/'+name]={type,version,data:bytes.toString('base64')}
+ page=page.replaceAll('/'+name,'/'+name+'?v='+version)
+}
+for(const name of ["hero","p0","p1","p2"])add(name+'.webp',readFileSync('frontend/assets/'+name+'.webp'),'image/webp')
+add('site.css',readFileSync('frontend/site.css'),'text/css; charset=utf-8')
+add('app.js',readFileSync('frontend/app.js'),'text/javascript; charset=utf-8')
+writeFileSync('frontend/generated.ts','export const PAGE='+JSON.stringify(page)+';\nexport const ASSETS:Record<string,{version:string,type:string,data:string}>='+JSON.stringify(assets)+';\n')
+if(!process.argv.includes('--assets')) await build({entryPoints:['src/index.ts'],bundle:true,minify:true,external:['cloudflare:*'],format:'esm',outfile:'dist/worker.js'})
