@@ -119,7 +119,7 @@ if(demo){
    const res=await fetch('/api/preview/order',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({items:[...bag].map(([productId,quantity])=>({productId,quantity}))})})
    if(!res.ok||!(await res.json()).ok)throw Error()
    bag.clear();drawCart()
-   $('#feedback').textContent='가상 주문이 접수됐습니다. 결제나 배송은 진행되지 않습니다.'
+   $('#feedback').textContent='주문이 접수됐습니다. 결제와 배송은 진행되지 않습니다.'
   }catch{$('#feedback').textContent='주문할 수 없습니다. 재고와 수량을 확인해 주세요.';$('#checkout').disabled=false}
  }
 }
