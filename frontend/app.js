@@ -142,7 +142,10 @@ async function showStore(){
     pic.alt=p.name
     const btn=node('button',p.availableQuantity?'장바구니 담기 ＋':'품절','cta')
     btn.disabled=!p.availableQuantity
-    card.append(pic,node('h3',p.name),node('p',p.description.replace(/<[^>]+>/g,'')),node('strong',money(p.price)))
+    const price=node('div','','price')
+    price.append(node('strong',money(p.price)))
+    if(p.compareAtPrice>p.price){price.append(node('s',money(p.compareAtPrice)))}
+    card.append(pic,node('h3',p.name),node('p',p.description.replace(/<[^>]+>/g,'')),price)
     if(demo){
      btn.onclick=()=>{bag.set(p.id,Math.min(p.availableQuantity,10,(bag.get(p.id)||0)+1));drawCart();bagDialog.showModal()}
      card.append(btn)
