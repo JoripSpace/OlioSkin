@@ -1,0 +1,81 @@
+name: JoripCMS update
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        required: true
+        type: string
+      approved:
+        required: true
+        type: string
+
+concurrency:
+  group: cms-update-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  update:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: 승인 버전 병합 및 검증
+        id: cms
+        env:
+          PROJECT: ${{ inputs.project }}
+          APPROVED: ${{ inputs.approved }}
+        run: node scripts/cms-market.mjs actions "$PROJECT" "$APPROVED"
+      - name: 이전 버전 보관 후 연결된 배포 실행
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ steps.cms.outputs.workflow }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          next=$(git rev-parse HEAD)
+          branch="$GITHUB_REF_NAME"
+          backup="backup/cms-$next"
+          test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+          git push --atomic origin "refs/heads/$backup" "HEAD:$GITHUB_REF"
+          deploy() {
+            local sha="$1" run=""
+            gh workflow run "$WORKFLOW" --ref "$branch" || return 1
+            for i in {1..24}; do
+              sleep 5
+              run=$(gh run list --workflow "$WORKFLOW" --event workflow_dispatch --commit "$sha" --branch "$branch" --json databaseId --jq '.[0].databaseId // empty') || return 2
+              if [[ -n "$run" ]]; then
+                gh run watch "$run" --exit-status && return 0
+                test "$(gh run view "$run" --json conclusion --jq .conclusion)" = failure || return 2
+                return 1
+              fi
+            done
+            return 2
+          }
+          outcome=0
+          deploy "$next" || outcome=$?
+          if [[ "$outcome" = 2 ]]; then
+            echo "::error::배포 상태를 확인할 수 없습니다. 실행 내역과 백업 브랜치를 확인하세요."
+            exit 1
+          fi
+          if [[ "$outcome" = 1 ]]; then
+            test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$next"
+            git -c user.name=JoripCMS -c user.email=cms@users.noreply.github.com revert --no-edit "$next"
+            git push origin "HEAD:$GITHUB_REF"
+            deploy "$(git rev-parse HEAD)"
+            echo "::error::업데이트 배포 실패로 이전 코드를 복구했습니다."
+            exit 1
+          fi

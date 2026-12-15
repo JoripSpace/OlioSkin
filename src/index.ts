@@ -6,6 +6,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { CLIENT_JS } from './client.ts';
+import { registerCmsUpdates, CMS_UPDATE_JS } from './admin/cms-update.ts';
 import { localizedAdminClient } from './admin/client-locale.ts';
 import { registerCmsDeliveryApi } from './cms/delivery.ts';
 import { internalCmsRequests } from './cms/internal-request.ts';
@@ -372,7 +373,7 @@ app.get('/assets/site.css', (c) => {
 // 빌드가 아래 주소의 버전을 실제 자산 해시로 바꾼다. 배포가 전파되는 동안 이전 워커가 새 버전 주소를
 // 받아 응답하면 엣지에 옛 내용이 1년간 고정되므로, 현재 버전이 아닌 요청은 캐시하지 않는다.
 const ADMIN_CSS_HREF = '/assets/admin.css?v=20261210-6';
-const ADMIN_JS_HREF = '/assets/admin.js?v=20261204-2';
+const ADMIN_JS_HREF = '/assets/admin.js?v=20261215-1';
 function adminAssetCacheControl(requested: string | undefined, href: string) {
   return requested === href.split('?v=')[1] ? 'public, max-age=31536000, immutable' : 'no-store';
 }
@@ -389,7 +390,7 @@ app.get('/assets/site.js', (c) => {
 app.get('/assets/admin.js', (c) => {
   c.header('Content-Type', 'text/javascript; charset=utf-8');
   c.header('Cache-Control', adminAssetCacheControl(c.req.query('v'), ADMIN_JS_HREF));
-  return c.body(localizedAdminClient(c.req.query('lang') === 'en'));
+  return c.body(localizedAdminClient(c.req.query('lang') === 'en') + CMS_UPDATE_JS);
 });
 app.get('/assets/admin-speculation-rules.json', (c) => {
   c.header('Content-Type', 'application/speculationrules+json; charset=utf-8');
@@ -1693,6 +1694,7 @@ app.post('/api/admin/setup', async (c) => {
 });
 
 app.use('/api/admin/*', requireAdmin);
+registerCmsUpdates(app);
 app.get('/api/admin/media/policy', async (c) => {
   const denied = requireApiPermission(c, 'media.read');
   if (denied) return denied;
