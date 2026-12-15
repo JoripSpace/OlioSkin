@@ -419,7 +419,7 @@ export function adminLayout(title: string, body: ReturnType<typeof html>, active
     .replaceAll('<span>사이트 보기</span>', '')
     .replaceAll('class="admin-site-link" href="/"', 'class="admin-site-link" aria-label="사이트 보기" href="/"')
     .replaceAll('/assets/site.css?v=20260922-20', '/assets/admin.css?v=20261210-6')
-    .replaceAll('/assets/site.js?v=20260924-3', '/assets/admin.js?v=20261204-2');
+    .replaceAll('/assets/site.js?v=20260924-3', '/assets/admin.js?v=20261215-1');
 }
 
 export function adminDrawer(id: string, title: string, body: ReturnType<typeof html>, open = false, kicker = '관리자', queryKey = 'add', board = '') {
