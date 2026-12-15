@@ -47,7 +47,7 @@ for(const list of document.querySelectorAll('[data-board]')){
 
 load('consultation').then(data=>{
  if(data.state!=='open')throw Error()
- const form=$('form')
+ const form=$('#apply form')
  $('#notice').textContent=data.description
  for(const field of data.fields){
   const label=node('label',field.label)
@@ -67,7 +67,7 @@ load('consultation').then(data=>{
  form.oninput=()=>{key=crypto.randomUUID();$('#result').textContent=''}
  form.onsubmit=async e=>{
   e.preventDefault()
-  const btn=$('form button')
+  const btn=form.querySelector('button')
   btn.disabled=true
   $('#result').textContent='접수 중입니다.'
   try{
