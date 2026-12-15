@@ -1066,14 +1066,15 @@ function categoriesPage(items: CategoryRow[], kind: typeof adminProductKinds[num
       )}
       ${canManage ? html`<section class="panel editor-panel">
         <form data-shop-category>
-          ${kind ? html`<input type="hidden" name="catalogType" value=${kind.key}/>` : ''}
+          ${kind ? html`<input type="hidden" name="catalogType" value="${kind.key}" />` : ''}
           <div class="field-grid">
             <div class="field">
               <label for="category-name">이름</label><input id="category-name" name="name" maxlength="100" required />
             </div>
             <div class="field">
               <label for="category-slug">슬러그</label
-              ><input id="category-slug" name="slug" pattern="[a-z0-9-]+" required />
+              ><input id="category-slug" name="slug" pattern="[a-z0-9\\-]+" maxlength="100" />
+              <small>비우면 카테고리 주소를 자동으로 만듭니다.</small>
             </div>
             <div class="field">
               <label for="category-sort">정렬 순서</label
@@ -1104,7 +1105,7 @@ function categoriesPage(items: CategoryRow[], kind: typeof adminProductKinds[num
                   <tr>
                     <th class="admin-title-cell">이름</th>
                     <th>슬러그</th>
-                    <th>상품</th>
+                    <th>${kind?.key === 'vod' ? tAdmin('강의') : tAdmin('상품')}</th>
                     <th>상태</th>
                     <th>정렬</th>
                   </tr>
@@ -1118,7 +1119,7 @@ function categoriesPage(items: CategoryRow[], kind: typeof adminProductKinds[num
                           ><small>${item.description}</small>
                         </td>
                         <td data-label="슬러그">${item.slug}</td>
-                        <td data-label="상품" class="admin-number">${item.product_count ?? 0}</td>
+                        <td data-label="${kind?.key === 'vod' ? tAdmin('강의') : tAdmin('상품')}" class="admin-number">${item.product_count ?? 0}</td>
                         <td data-label="상태">${adminListStatus(item.enabled ? '1' : '0', item.name, {'1':'사용','0':'숨김'}, canManage ? '/api/admin/shop/categories/'+encodeURIComponent(item.id)+'/status' : '', {tone:item.enabled?'on':'off'})}</td>
                         <td data-label="정렬" class="admin-number">${item.sort_order}</td>
                       </tr>`,
@@ -1395,7 +1396,9 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
     const status = c.req.query('status') ?? '';
     if (courseList && Object.hasOwn(courseStatusLabels,status)) add('status',status,'catalog.course_status=?');
     if (!courseList && Object.hasOwn(productStatusLabels,sale)) add('sale',sale,'catalog.course_only=0 AND catalog.status=?');
-    if(/^[a-f0-9]{32}$/.test(category))add('category',category,`catalog.course_only=0 AND EXISTS(SELECT 1 FROM product_category_assignments a WHERE a.product_id=catalog.id AND a.category_id=?)`);
+    if(/^[a-f0-9]{32}$/.test(category))add('category',category,courseList
+      ? 'EXISTS(SELECT 1 FROM course_category_assignments a WHERE a.course_id=catalog.course_id AND a.category_id=?)'
+      : 'catalog.course_only=0 AND EXISTS(SELECT 1 FROM product_category_assignments a WHERE a.product_id=catalog.id AND a.category_id=?)');
     if(/^[a-f0-9]{32}$/.test(product))add('product',product,'catalog.course_only=0 AND catalog.id=?');
     if(!passList && (stock==='out'||stock==='low'))add('stock',stock,`catalog.catalog_type='physical' AND catalog.stock_quantity-catalog.reserved_quantity ${stock==='out'?'<=0':'>0 AND catalog.stock_quantity-catalog.reserved_quantity <= COALESCE((SELECT p.low_stock_threshold FROM products p WHERE p.id=catalog.id),0)'}`,[]);
     const sortOptions = {updated:'catalog.updated_at DESC',price_asc:'catalog.price ASC',price_desc:'catalog.price DESC'};
@@ -1653,7 +1656,8 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
     if (requested && !kind) return c.notFound();
     if (kind?.key === 'vod' && !c.get('enabledModuleIds').has('lms')) return c.notFound();
     const type = categoryScope(kind?.key ?? '');
-    const { results } = await c.env.DB.prepare(`SELECT c.id,c.name,c.slug,c.description,c.enabled,c.sort_order,COUNT(p.id) product_count
+    const count = kind?.key === 'vod' ? '(SELECT COUNT(*) FROM course_category_assignments ca WHERE ca.category_id=c.id)' : 'COUNT(p.id)';
+    const { results } = await c.env.DB.prepare(`SELECT c.id,c.name,c.slug,c.description,c.enabled,c.sort_order,${count} product_count
       FROM product_categories c LEFT JOIN product_category_assignments a ON a.category_id=c.id
       LEFT JOIN products p ON p.id=a.product_id AND (?='' OR p.catalog_type=?)
       WHERE (?='' OR c.catalog_type IS NULL OR c.catalog_type=?) GROUP BY c.id ORDER BY c.sort_order,c.name`)
@@ -2052,16 +2056,20 @@ export function registerShopAdminApi(app: Hono<AppEnv>) {
   app.post("/api/admin/shop/categories", async (c) => {
     const denied = requireApiPermission(c, "shop.manage");
     if (denied) return denied;
-    const data = await readJson(c.req),
-      name = requiredText(data.name, 1, 100),
-      slug = slugValue(data.slug),
-      description = optionalTextValue(data.description, 1000),
-      sortOrder = integerValue(data.sortOrder, 0, 100000);
+    const data = await readJson(c.req);
+    const name = requiredText(data.name, 1, 100);
+    const rawSlug = data.slug ?? '';
+    const manualSlug = rawSlug === '' ? '' : slugValue(rawSlug);
+    const description = optionalTextValue(data.description, 1000);
+    const sortOrder = integerValue(data.sortOrder ?? 0, 0, 100000);
     const catalogType = data.catalogType === undefined ? null : adminProductKinds.find(item => item.key === data.catalogType)?.key;
-    if (!name || !slug || description === null || sortOrder === null || catalogType === undefined)
-      return c.json({ error: "invalid_input" }, 400);
+    const locale = c.get('adminLocale');
+    if (!name || manualSlug === null || description === null || sortOrder === null || catalogType === undefined)
+      return c.json({ error: "invalid_input", message: tAdmin('카테고리 이름, 주소와 정렬 순서를 확인해 주세요.', locale) }, 400);
     const id = randomHex(16),
       now = Date.now();
+    const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 80).replace(/^-+|-+$/g, '');
+    const slug = manualSlug || `${base || 'category'}-${id.slice(0, 12)}`;
     try {
       await c.env.DB.batch([
         c.env.DB.prepare(
@@ -2072,9 +2080,10 @@ export function registerShopAdminApi(app: Hono<AppEnv>) {
           slug,
         }),
       ]);
-    } catch {
+    } catch (error) {
+      if (!/UNIQUE constraint failed: product_categories\.slug/i.test(String(error) + String((error as Error)?.cause ?? ''))) throw error;
       return c.json(
-        { error: "category_conflict", message: "이미 사용 중인 슬러그입니다." },
+        { error: "category_conflict", message: tAdmin('이미 사용 중인 슬러그입니다.', locale) },
         409,
       );
     }

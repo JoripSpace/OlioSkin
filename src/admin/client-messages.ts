@@ -222,7 +222,7 @@ export const adminClientTranslations: ReadonlyArray<readonly [string, string, st
   ["}'});\n    },","'세션 종료'",");\n    if(co","세션 종료","string"],
   ["esult.count+","'개 세션을 종료했습니다.'",",()=>locatio","개 세션을 종료했습니다.","string"],
   ["on.reload(),","'세션 종료 완료'",");\n  }finall","세션 종료 완료","string"],
-  ["))});notify(","'카테고리를 추가했습니다.'",");location.r","카테고리를 추가했습니다.","string"],
+  ["ategoryForm,","'카테고리를 추가했습니다.'",",()=>location","카테고리를 추가했습니다.","string"],
   ["))});notify(","'주문 메모를 추가했습니다.'",");location.r","주문 메모를 추가했습니다.","string"],
   ["ettingsForm,","'쇼핑몰 설정을 저장했습니다.'",",'success');","쇼핑몰 설정을 저장했습니다.","string"],
   ["ss');notify(","'쇼핑몰 설정을 저장했습니다.'",")}catch(erro","쇼핑몰 설정을 저장했습니다.","string"],
