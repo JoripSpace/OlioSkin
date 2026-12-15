@@ -1,3 +1,4 @@
+import { previewUser } from '../cms/extensions/preview-config.ts';
 import { postSlugValue } from './lib/validation.ts';
 import { parseAdminLocale, readAdminLocale, saveAdminLocale, tAdmin, withAdminLocale } from './admin/locale.ts';
 import { accountCaptchaModes, accountCaptchaStrengths, captchaEnabled, captchaScopeKey, captchaScopes, captchaSettingsKeys, type CaptchaScope } from './modules/users/captcha-settings.ts';
@@ -192,6 +193,10 @@ app.use('*', async (c, next) => {
     internal ? new Set(internal.enabledModuleIds) : readEnabledModuleIds(needsModuleContext ? c.env?.DB : undefined),
     isAdminRequest ? readAdminSession(c) : Promise.resolve(null),
   ]);
+  if (shellActor?.username === previewUser && shellActor.role === 'viewer') {
+    const visible = new Set(['dashboard','posts','forms','media','inquiries','shop']);
+    for (const id of enabledModules) if (!visible.has(id)) enabledModules.delete(id);
+  }
   if (shellActor && !isSuperAdmin(shellActor.role)) enabledModules.delete('modules');
   if (isAdminRequest) c.set('adminLocale', await readAdminLocale(c, shellActor?.username));
   const requiredModule = moduleForPath(path);

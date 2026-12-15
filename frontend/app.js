@@ -81,7 +81,7 @@ load('consultation').then(data=>{
  }
 }).catch(()=>$('#notice').textContent='지금은 구독 신청을 받지 않습니다.')
 
-const demo=false
+const demo=true
 const money=n=>n.toLocaleString('ko-KR')+'원'
 const bag=new Map()
 let products=[]

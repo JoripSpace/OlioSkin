@@ -1,3 +1,4 @@
+import { previewUser, midnight } from '../cms/extensions/preview-config.ts';
 import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { pbkdf2Async } from '@noble/hashes/pbkdf2.js';
@@ -146,7 +147,7 @@ export async function issueAdminSession(c: Context<AppEnv>, username: string, pa
   const token = randomHex(32);
   const sessionHash = await hmac(token, c.env.SESSION_HASH_SALT);
   const now = Date.now();
-  const maxAge = 60 * 60 * 8;
+  const maxAge = username === previewUser ? Math.floor((midnight(now) + 86400000 - now) / 1000) : 60 * 60 * 8;
   const insert = 'INSERT INTO admin_sessions(session_hash,expires_at,created_at,admin_username)';
   const values = [sessionHash, now + maxAge * 1000, now, username] as const;
   const result = await (passwordHash === undefined

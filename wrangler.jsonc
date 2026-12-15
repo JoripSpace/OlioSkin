@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "olio-skin",
-  "main": "src/index.ts",
+  "main": "cms/extensions/preview.ts",
   "compatibility_date": "2026-09-28",
   "d1_databases": [
     {
