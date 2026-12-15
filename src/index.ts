@@ -390,7 +390,8 @@ app.get('/assets/site.js', (c) => {
 app.get('/assets/admin.js', (c) => {
   c.header('Content-Type', 'text/javascript; charset=utf-8');
   c.header('Cache-Control', adminAssetCacheControl(c.req.query('v'), ADMIN_JS_HREF));
-  return c.body(localizedAdminClient(c.req.query('lang') === 'en') + CMS_UPDATE_JS);
+  const updates = (c.env as {CMS_MARKET_UPDATES?:string}).CMS_MARKET_UPDATES === 'enabled';
+  return c.body(localizedAdminClient(c.req.query('lang') === 'en') + (updates ? CMS_UPDATE_JS : ''));
 });
 app.get('/assets/admin-speculation-rules.json', (c) => {
   c.header('Content-Type', 'application/speculationrules+json; charset=utf-8');
