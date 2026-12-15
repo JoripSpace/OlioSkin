@@ -1,3 +1,4 @@
+import { isValidNewPassword } from './lib/password-policy.ts';
 import { postSlugValue } from './lib/validation.ts';
 import { parseAdminLocale, readAdminLocale, saveAdminLocale, tAdmin, withAdminLocale } from './admin/locale.ts';
 import { accountCaptchaModes, accountCaptchaStrengths, captchaEnabled, captchaScopeKey, captchaScopes, captchaSettingsKeys, type CaptchaScope } from './modules/users/captcha-settings.ts';
@@ -1675,9 +1676,9 @@ app.post('/api/admin/setup', async (c) => {
   if(requiresToken && !matchesSetupToken(data.setupToken,expectedToken)) return c.json({error:'invalid_setup_token',message:'관리자 등록 키를 확인해 주세요.'},403);
   const username = text(data.username, 3, 40);
   const displayName = text(data.displayName, 1, 80);
-  const password = text(data.password, 12, 72);
-  if (!username || !/^[a-zA-Z0-9._-]+$/.test(username) || !displayName || !password || password !== data.passwordConfirm) {
-    return c.json({ error: 'invalid_input', message: '아이디, 표시 이름과 12자 이상 비밀번호를 확인해 주세요.' }, 400);
+  const password = data.password;
+  if (!username || !/^[a-zA-Z0-9._-]+$/.test(username) || !displayName || !isValidNewPassword(password) || password !== data.passwordConfirm) {
+    return c.json({ error: 'invalid_input', message: '아이디, 표시 이름과 8자 이상 비밀번호를 확인해 주세요.' }, 400);
   }
   const passwordHash = await hashPassword(password);
   const now = Date.now();
@@ -3302,8 +3303,8 @@ app.post('/api/admin/password', async (c) => {
   const data = await jsonBody(c);
   const currentPassword = String(data.currentPassword || '');
   const newPassword = typeof data.newPassword === 'string' ? data.newPassword : '';
-  if (newPassword.length < 12 || newPassword.length > 72 || (data.passwordConfirm !== undefined && data.passwordConfirm !== newPassword)) {
-    return c.json({ error: 'invalid_password', message: '새 비밀번호와 확인값을 확인해 주세요. 12자 이상 입력해야 합니다.' }, 400);
+  if (!isValidNewPassword(newPassword) || (data.passwordConfirm !== undefined && data.passwordConfirm !== newPassword)) {
+    return c.json({ error: 'invalid_password', message: '새 비밀번호와 확인값을 확인해 주세요. 8자 이상 입력해야 합니다.' }, 400);
   }
   const account = await c.env.DB.prepare(
     'SELECT password_salt,password_hash FROM admin_accounts WHERE username=?',

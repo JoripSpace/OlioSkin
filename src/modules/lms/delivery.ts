@@ -46,13 +46,38 @@ export function registerLearningDelivery(app: Hono<AppEnv>) {
     const result=await grantEnrollment(c.env.DB,c.get('userActor').id,course.id,'free',null,c.get('userActor').id,null);
     return c.json({ok:true,id:result.id},result.created?201:200);
   });
+  app.get(`${root}/course-categories`, async c => {
+    if (!c.get('enabledModuleIds')?.has('lms')) return c.json({error:'module_disabled'},404);
+    const {results} = await c.env.DB.prepare(`SELECT name,slug FROM product_categories p WHERE p.enabled=1
+      AND (p.catalog_type='vod' OR (p.catalog_type IS NULL
+        AND EXISTS(SELECT 1 FROM course_category_assignments a WHERE a.category_id=p.id)))
+      ORDER BY p.sort_order,p.name,p.id`).all<{name:string;slug:string}>();
+    return c.json({data:results,meta:{apiVersion:'v1'}});
+  });
   app.get(`${root}/courses`, async c => {
     const page=Math.max(1,Math.min(10000,parseInt(c.req.query('page')||'1',10)||1));
     const pageSize=24,conditions=["c.status='published'"],values:unknown[]=[];
     // A course on sale is listed as soon as it is published; its sale product follows the course status.
-    for (const key of ['subject','level'] as const) {
-      const value=c.req.query(key)?.trim();
-      if(value) { if(value.length>100)return c.json({error:'invalid_filter'},400);conditions.push(`c.${key}=?`);values.push(value); }
+    const category=c.req.query('category')?.trim() || '';
+    const subject=c.req.query('subject')?.trim() || '';
+    const level=c.req.query('level')?.trim() || '';
+    if ((category && !/^[a-z0-9-]{1,100}$/.test(category)) || subject.length>100 || level.length>100) {
+      return c.json({error:'invalid_filter'},400);
+    }
+    if (category) {
+      const categorized = `EXISTS (SELECT 1 FROM course_category_assignments a JOIN product_categories p ON p.id=a.category_id
+        WHERE a.course_id=c.id AND p.enabled=1 AND p.slug=?)`;
+      const legacy = 'c.subject=? AND NOT EXISTS (SELECT 1 FROM course_category_assignments a WHERE a.course_id=c.id)';
+      conditions.push(subject ? `(${categorized} OR (${legacy}))` : categorized);
+      values.push(category);
+      if (subject) values.push(subject);
+    } else if (subject) {
+      conditions.push('c.subject=?');
+      values.push(subject);
+    }
+    if (level) {
+      conditions.push('c.level=?');
+      values.push(level);
     }
     const q=c.req.query('q')?.trim();
     if(q) {if(q.length>100)return c.json({error:'invalid_search'},400);conditions.push('c.title LIKE ?');values.push(`%${q}%`);}
