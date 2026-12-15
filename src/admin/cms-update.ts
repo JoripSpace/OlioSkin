@@ -5,6 +5,7 @@ import { requireApiPermission } from './access.ts';
 
 type Release = { slug: string; version: string };
 type UpdateBindings = {
+  CMS_MARKET_UPDATES?: string;
   CMS_GITHUB_REPOSITORY?: string;
   CMS_GITHUB_BRANCH?: string;
   CMS_PROJECT_ID?: string;
@@ -25,6 +26,7 @@ export function registerCmsUpdates(app: Hono<AppEnv>, release = typeof __CMS_REL
   const {slug,version} = release;
   const handle = async (c: import('hono').Context<AppEnv>) => {
     c.header('Cache-Control','private, no-store');
+    if ((c.env as UpdateBindings).CMS_MARKET_UPDATES !== 'enabled') return c.notFound();
     const denied = requireApiPermission(c,'settings.manage');
     if (denied) return denied;
     const post = c.req.method === 'POST';
@@ -63,7 +65,7 @@ export const CMS_UPDATE_JS = typeof __CMS_RELEASE__ === 'undefined' ? '' : Strin
   const data=await res.json()
   if(!data.available || sessionStorage.getItem('cms-later')===data.id)return
   const box=document.createElement('section')
-  box.className='panel'
+  box.className='panel cms-update'
   box.setAttribute('aria-label','JoripCMS 업데이트')
   function add(tag,text){
    const el=document.createElement(tag)
@@ -76,10 +78,12 @@ export const CMS_UPDATE_JS = typeof __CMS_RELEASE__ === 'undefined' ? '' : Strin
   const note=add('p',data.connected?'변경 충돌이나 DB 검토가 필요하면 배포 전에 멈춥니다.':'로컬 프로젝트 폴더에서 아래 명령으로 변경을 검토하세요.')
   note.setAttribute('role','status')
   if(!data.connected)add('code','node scripts/cms-market.mjs check 프로젝트ID')
+  const actions=add('div','')
   function button(text,fn){
    const el=add('button',text)
    el.type='button'
    el.className='button ghost'
+   actions.append(el)
    el.onclick=fn
    return el
   }
