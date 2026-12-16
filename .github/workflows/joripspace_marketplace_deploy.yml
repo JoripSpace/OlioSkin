@@ -91,7 +91,7 @@ jobs:
           // __name(). Keep the generated standalone Node script compatible with it.
           const __name = (value) => value;
           async function inlineTemplatePublishMain() {
-                const { readFile: readFile2 } = await Promise.resolve().then(() => (init_promises2(), promises_exports));
+                const { readFile: readFile2 } = await import("node:fs/promises");
                 const audience = "https://api.joripspace.com/v1/template-publish/github";
                 const templateId = requiredEnv("JORIPSPACE_TEMPLATE_ID");
                 const apiUrl = requiredEnv("JORIPSPACE_API_URL").replace(/\/+$/, "");
