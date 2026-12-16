@@ -14,7 +14,7 @@ export function registerStorePreview(app:Hono<AppEnv>, stay:boolean) {
     if(!input||!c.req.header('Idempotency-Key'))return c.json({ok:false},400)
     const key=c.req.header('Idempotency-Key')!
     const customer={name:'체험 고객',phone:'01000000000',postalCode:'00000',address:'가상 주소',addressDetail:'배송 없음'}
-    if(!stay&&(!Array.isArray(input.items)||!input.items.length||input.items.length>3||
+    if(!stay&&(!Array.isArray(input.items)||!input.items.length||input.items.length>10||
       !input.items.every((item:{productId:string;quantity:number})=>item&&/^[123]{32}$/.test(item.productId)&&Number.isInteger(item.quantity)&&item.quantity>=1&&item.quantity<=10)))return c.json({ok:false},400)
     const result=stay
       ?await createBookingOrder(c.env,{product:'sodam',version:input.version,date:input.date,quantity:1,time:'',customer,consent:input.consent===true},key)

@@ -9,7 +9,7 @@ function add(name,bytes,type){
  assets['/'+name]={type,version,data:bytes.toString('base64')}
  page=page.replaceAll('/'+name,'/'+name+'?v='+version)
 }
-for(const name of ["hero","p0","p1","p2"])add(name+'.webp',readFileSync('frontend/assets/'+name+'.webp'),'image/webp')
+for(const name of ["hero","p0","p1","p2","p-toner","p-oil","p-sun","p-hand","p-body","p-lip","p-set"])add(name+'.webp',readFileSync('frontend/assets/'+name+'.webp'),'image/webp')
 add('site.css',readFileSync('frontend/site.css'),'text/css; charset=utf-8')
 add('app.js',readFileSync('frontend/app.js'),'text/javascript; charset=utf-8')
 writeFileSync('frontend/generated.ts','export const PAGE='+JSON.stringify(page)+';\nexport const ASSETS:Record<string,{version:string,type:string,data:string}>='+JSON.stringify(assets)+';\n')
