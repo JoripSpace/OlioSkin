@@ -123,44 +123,107 @@ if(demo){
   }catch{$('#feedback').textContent='주문할 수 없습니다. 재고와 수량을 확인해 주세요.';$('#checkout').disabled=false}
  }
 }
-async function showStore(){
- const res=await fetch(api+'products')
- if(!res.ok)throw Error()
- products=(await res.json()).data
- const categories={serum:'세럼',cream:'크림',cleanser:'클렌저'}
- const group=p=>categories[p.slug]||'기타'
- for(const key of new Set(['전체',...products.map(group)])){
+const categories=[['스킨케어',['toner','serum','cream']],['클렌징',['cleanser','cleansing-oil']],['선케어',['sun-fluid']],['바디·핸드',['hand-cream','body-lotion','lip-balm']],['세트',['daily-set']]]
+const group=p=>(categories.find(([,slugs])=>slugs.includes(p.slug))||['기타'])[0]
+const bestSlugs=['serum','cream','cleanser','toner','cleansing-oil','sun-fluid','hand-cream']
+const setParts={'daily-set':['toner','serum','cream']}
+const off=p=>p.compareAtPrice>p.price?Math.floor((1-p.price/p.compareAtPrice)*100):0
+function photo(p){
+ const pics=[...$('#photos').content.children]
+ const pic=(pics.find(img=>img.dataset.slug===p.slug)||pics[0]).cloneNode()
+ if(p.imageKey)pic.src='/media/'+p.imageKey.split('/').map(encodeURIComponent).join('/')
+ pic.alt=p.name
+ pic.loading='lazy'
+ return pic
+}
+function priceTag(p){
+ const price=node('div','','price')
+ if(off(p))price.append(node('em',off(p)+'%'))
+ price.append(node('strong',money(p.price)))
+ if(off(p)){const was=node('s',money(p.compareAtPrice));was.ariaLabel='정가 '+money(p.compareAtPrice);price.append(was)}
+ return price
+}
+function buyButton(p){
+ const btn=node('button',p.availableQuantity?'장바구니 담기 ＋':'품절','cta')
+ btn.disabled=!p.availableQuantity
+ if(demo){
+  btn.onclick=()=>{bag.set(p.id,Math.min(p.availableQuantity,10,(bag.get(p.id)||0)+1));drawCart();bagDialog.showModal()}
+  return btn
+ }
+ const f=node('form','')
+ f.action='/cart/items';f.method='post'
+ for(const [name,value] of Object.entries({productId:p.id,quantity:'1'})){
+  const input=node('input','');input.name=name;input.type='hidden';input.value=value;f.append(input)
+ }
+ f.append(btn)
+ return f
+}
+function card(p){
+ const box=node('article','')
+ box.append(photo(p),node('small',group(p)),node('h3',p.name),node('p',p.description.replace(/<[^>]+>/g,'')),priceTag(p),buyButton(p))
+ return box
+}
+function showBest(){
+ const list=$('#best')
+ const best=bestSlugs.map(slug=>products.find(p=>p.slug===slug)).filter(Boolean)
+ list.replaceChildren(...(best.length?best:products).map(card))
+ const step=dir=>{
+  const item=list.firstElementChild
+  const gap=parseFloat(getComputedStyle(list).columnGap)||0
+  list.scrollBy({left:dir*(item?item.offsetWidth+gap:list.clientWidth),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})
+ }
+ const sync=()=>{
+  $('#prev').disabled=list.scrollLeft<=2
+  $('#next').disabled=list.scrollLeft+list.clientWidth>=list.scrollWidth-2
+ }
+ $('#prev').onclick=()=>step(-1)
+ $('#next').onclick=()=>step(1)
+ list.addEventListener('scroll',sync,{passive:true})
+ addEventListener('resize',sync)
+ sync()
+}
+function showSet(){
+ const set=products.find(p=>setParts[p.slug])
+ const parts=set&&setParts[set.slug].map(slug=>products.find(p=>p.slug===slug)).filter(Boolean)
+ if(!set||!parts.length)return
+ const media=$('#setMedia'),info=$('#setInfo')
+ media.replaceChildren(photo(set))
+ const list=node('ul','')
+ for(const p of parts){
+  const li=node('li','')
+  const pic=photo(p);pic.alt=''
+  li.append(pic,node('span',p.name),node('span',money(p.price)))
+  list.append(li)
+ }
+ info.replaceChildren(node('small','Set'),node('h2',set.name),node('p',set.description.replace(/<[^>]+>/g,'')),list,priceTag(set),buyButton(set))
+ $('#set').hidden=false
+}
+function showPromo(){
+ const sale=products.filter(off)
+ if(!sale.length)return
+ $('#promo').textContent='지금 할인 중 · '+sale.map(p=>p.name+' '+off(p)+'%').join(' · ')+' →'
+ $('#promo').hidden=false
+}
+function showGrid(){
+ const keys=['전체',...categories.map(([key])=>key).filter(key=>products.some(p=>group(p)===key))]
+ if(products.some(p=>group(p)==='기타'))keys.push('기타')
+ for(const key of keys){
   const filter=node('button',key)
   $('#filters').append(filter)
   filter.onclick=()=>{
    for(const b of $('#filters').children)b.setAttribute('aria-pressed',b===filter)
-   $('#products').replaceChildren()
-   for(const p of products.filter(p=>key==='전체'||group(p)===key)){
-    const card=node('article','')
-    const pic=$('#photos').content.children[Math.max(0,Object.keys(categories).indexOf(p.slug))].cloneNode()
-    if(p.imageKey)pic.src='/media/'+p.imageKey
-    pic.alt=p.name
-    const btn=node('button',p.availableQuantity?'장바구니 담기 ＋':'품절','cta')
-    btn.disabled=!p.availableQuantity
-    const price=node('div','','price')
-    price.append(node('strong',money(p.price)))
-    if(p.compareAtPrice>p.price){price.append(node('s',money(p.compareAtPrice)))}
-    card.append(pic,node('h3',p.name),node('p',p.description.replace(/<[^>]+>/g,'')),price)
-    if(demo){
-     btn.onclick=()=>{bag.set(p.id,Math.min(p.availableQuantity,10,(bag.get(p.id)||0)+1));drawCart();bagDialog.showModal()}
-     card.append(btn)
-    }else{
-     const f=node('form','')
-     f.action='/cart/items';f.method='post'
-     for(const [name,value] of Object.entries({productId:p.id,quantity:'1'})){
-      const input=node('input','');input.name=name;input.type='hidden';input.value=value;f.append(input)
-     }
-     f.append(btn);card.append(f)
-    }
-    $('#products').append(card)
-   }
+   $('#products').replaceChildren(...products.filter(p=>key==='전체'||group(p)===key).map(card))
   }
  }
  $('#filters').firstChild.click()
 }
-showStore().catch(()=>unavailable('#products'))
+async function showStore(){
+ const res=await fetch(api+'products')
+ if(!res.ok)throw Error()
+ products=(await res.json()).data
+ showBest()
+ showSet()
+ showPromo()
+ showGrid()
+}
+showStore().catch(()=>{unavailable('#products');$('#shop').hidden=true})
