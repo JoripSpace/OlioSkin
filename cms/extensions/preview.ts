@@ -68,7 +68,7 @@ app.get('*', async c => {
         html`<form method="post" action="/admin"><button class="button full-button" type="submit">체험 관리자로 로그인</button></form>`))
     }
     if(path==='/admin')return c.redirect('/admin/shop/orders')
-  } else if (!['/', '/site.css', '/app.js', '/hero.webp', '/p0.webp', '/p1.webp', '/p2.webp',
+  } else if (!['/', '/site.css', '/app.js', '/hero.webp', '/p0.webp', '/p1.webp', '/p2.webp', '/p-toner.webp', '/p-oil.webp', '/p-sun.webp', '/p-hand.webp', '/p-body.webp', '/p-lip.webp', '/p-set.webp',
     '/assets/admin.css', '/assets/admin.js', '/assets/admin-speculation-rules.json', '/assets/quill.js',
     '/api/cms/v1/forms/consultation','/api/cms/v1/products','/api/cms/v1/bookings','/api/cms/v1/bookings/products/sodam/availability'].includes(path)
     && !/^\/api\/cms\/v1\/boards\/(story|brand|reviews)\/posts$/.test(path)) return c.notFound()
