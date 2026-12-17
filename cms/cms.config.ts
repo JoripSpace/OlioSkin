@@ -1,7 +1,7 @@
 export const cmsConfig = {
   id: 'olio-skin',
-  name: 'olio · JoripCMS',
-  adminTitle: 'olio · JoripCMS',
+  name: 'jorip · JoripCMS',
+  adminTitle: 'jorip · JoripCMS',
   adminDescription: '홈페이지 운영 및 콘텐츠 관리',
   adminBaseUrl: 'https://olio-skin.joripspace.run/admin',
   emailDomain: 'olio-skin.joripspace.run',
