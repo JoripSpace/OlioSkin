@@ -1280,7 +1280,7 @@ export const ADMIN_THEME = String.raw`
 .admin-body .editor-status-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
 .admin-body .editor-status-head label,.admin-body .editor-status-head h3{margin:0;display:flex;align-items:center;gap:8px}
 .admin-body .editor-status-head .button{flex:0 0 auto;height:var(--admin-control-height);min-height:var(--admin-control-height);border-radius:var(--admin-control-radius);font-size:14px}
-.admin-body .admin-editor-heading:has([type="submit"]){position:sticky;top:0;z-index:20;padding:12px 0;margin-top:-12px;background:var(--admin-canvas)}
+.admin-body .admin-editor-heading:has([type="submit"]:not([hidden])){position:sticky;top:0;z-index:20;padding:12px 0;margin-top:-12px;background:var(--admin-canvas)}
 .admin-body .admin-inspector .upload-row{flex-wrap:nowrap}
 .admin-body .admin-inspector .upload-row input[type=file]{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .admin-body .editor-title-field>label,.admin-body .editor-body-field>label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

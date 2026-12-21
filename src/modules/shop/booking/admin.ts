@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { tAdmin, adminHtml as html, adminLocale, formatAdminWon as won, withAdminLocale } from '../../../admin/locale.ts';
-import { adminLayout, adminListHeading, formatDate } from '../../../admin/ui.ts';
+import { adminCreateDrawer, adminCreateDrawerHref, adminDrawerActions, adminLayout, adminListHeading, formatDate } from '../../../admin/ui.ts';
 import { requireModulePage } from '../../../admin/access.ts';
 import { hasPermission } from '../../../admin/permissions.ts';
 import { auditFor } from '../../../admin/audit.ts';
@@ -111,7 +111,7 @@ function scheduleView(date: string, products: Array<{ product: BookingProduct; d
     } : { titles: [product.name], unit: product.unit_label, enabled: product.status === 'active', day, reservations: [...reservations] });
   }
   const nav = html`<a class="button ghost small" href="${base + '/schedule?date=' + addDays(date, -1)}">${tAdmin('← 이전 날')}</a><a class="button ghost small" href="${base + '/schedule?date=' + addDays(date, 1)}">${tAdmin('다음 날 →')}</a>`;
-  return html`${adminListHeading('예약 현황', '날짜별로 회차마다 예약된 수량과 남은 정원을 봅니다. 입금 대기 예약도 자리를 차지하고, 정원 공유 그룹은 그룹 전체로 계산합니다.', null, nav)}
+  return html`${adminListHeading('예약 현황', '날짜별 회차의 예약 수와 남은 정원입니다. 입금 대기 예약도 정원에 포함됩니다.', null, nav)}
     <section class="panel admin-list-panel">
       <form class="admin-list-filters" method="get" action="${base}/schedule"><label class="date-filter">${tAdmin('날짜')}<input type="date" name="date" value="${date}" required/></label><button class="button ghost small" type="submit">${tAdmin('이동')}</button></form>
       ${groups.size ? html`<div class="admin-table-wrap"><table class="admin-table">
@@ -126,31 +126,36 @@ function scheduleView(date: string, products: Array<{ product: BookingProduct; d
     </section>`;
 }
 
-function closureView(closures: Array<BookingClosure & { product_name: string | null }>, products: BookingProduct[], today: string) {
-  return html`${adminListHeading('휴무일', '특정 날짜나 회차의 예약을 막습니다. 이미 받은 예약은 그대로 유지됩니다.', closures.length)}
-    <section class="panel editor-panel"><form method="post" action="${base}/closures">
-      ${section('휴무 추가', '쉬는 요일이 정해져 있다면 예약 상품의 운영 요일을 사용하세요.', html`<div class="field-grid">
+function closureView(closures: Array<BookingClosure & { product_name: string | null }>, products: BookingProduct[], today: string, drawerOpen = false) {
+  const create = adminCreateDrawer({ id: 'closure-create', label: tAdmin('휴무 추가'), href: adminCreateDrawerHref(base + '/closures'), open: drawerOpen, body: html`<form method="post" action="${base}/closures">
+      <p class="drawer-form-note">${tAdmin('쉬는 요일이 정해져 있다면 예약 상품의 운영 요일을 사용하세요.')}</p>
+      <div class="field-grid">
         ${field('closed-on', '날짜', html`<input id="closed-on" type="date" name="closed_on" min="${today}" required/>`)}
         ${field('closed-product', '대상 상품', html`<select id="closed-product" name="product_id"><option value="">${tAdmin('모든 상품')}</option>${products.map(product => html`<option value="${product.id}">${product.name}</option>`)}</select>`)}
         ${field('closed-time', '회차 시간', html`<input id="closed-time" name="session_time" pattern="([01]\\d|2[0-3]):[0-5]\\d" placeholder="14:00"/>`, '비우면 하루 전체를 막습니다.')}
         ${field('closed-note', '메모', html`<input id="closed-note" name="note" maxlength="200" placeholder="${tAdmin('예: 정기 휴무')}"/>`)}
-      </div>`)}
-      <div class="form-actions"><button class="button" type="submit">${tAdmin('휴무 추가')}</button></div>
-    </form></section>
+      </div>
+      ${adminDrawerActions(tAdmin('휴무 추가'))}
+    </form>` });
+  return html`${adminListHeading('휴무일', '특정 날짜나 회차의 예약을 막습니다. 이미 받은 예약은 그대로 유지됩니다.', closures.length, create.trigger)}
     <section class="panel admin-list-panel">${closures.length ? html`<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>날짜</th><th>대상</th><th>회차</th><th class="admin-title-cell">메모</th><th><span class="skip">관리</span></th></tr></thead><tbody>
       ${closures.map(item => html`<tr><td data-label="날짜">${item.closed_on}</td><td data-label="대상">${item.product_name ?? tAdmin('모든 상품')}</td><td data-label="회차">${item.session_time ?? tAdmin('하루 전체')}</td><td data-label="메모" class="admin-title-cell">${item.note || '—'}</td>
         <td data-label="관리"><form method="post" action="${base + '/closures/' + item.id + '/delete'}"><button class="button ghost small" type="submit">${tAdmin('삭제')}</button></form></td></tr>`)}
-    </tbody></table></div>` : html`<div class="empty admin-empty"><strong>${tAdmin('예정된 휴무가 없습니다.')}</strong></div>`}</section>`;
+    </tbody></table></div>` : html`<div class="empty admin-empty"><strong>${tAdmin('예정된 휴무가 없습니다.')}</strong>${create.emptyAction}</div>`}</section>
+    ${create.drawer}`;
 }
 
 function settingsView(settings: BookingSettings) {
   return html`${adminListHeading('예약 설정', '예약 화면 안내, 개인정보 동의, 예약자 취소 시 환불 규정을 정합니다.', null)}
     <p class="notice">${tAdmin('입금 계좌와 입금 기한은 결제 설정의 무통장 입금에서 관리합니다.')} <a class="text-link" href="/admin/shop/payments">${tAdmin('결제 설정 열기')}</a></p>
     <section class="panel editor-panel"><form method="post" action="${base}/settings">
-      ${section('취소·환불', '예약자가 직접 취소할 때 이용일까지 남은 일수에 따라 예약금 환불 비율을 계산합니다. 비운 줄은 저장하지 않습니다.', html`${Array.from({ length: 6 }, (_, index) => settings.refundRules[index]).map((rule, index) => html`<div class="field-grid">
-        ${field('refund-days-' + index, index ? '' : '이용일 기준 며칠 전부터', html`<input id="${'refund-days-' + index}" type="number" name="refund_days" min="0" max="365" value="${rule?.daysBefore ?? ''}" aria-label="${tAdmin('이용일 기준 며칠 전부터')}"/>`)}
-        ${field('refund-percent-' + index, index ? '' : '예약금 환불 비율(%)', html`<input id="${'refund-percent-' + index}" type="number" name="refund_percent" min="0" max="100" value="${rule?.percent ?? ''}" aria-label="${tAdmin('예약금 환불 비율(%)')}"/>`)}
-      </div>`)}<p class="field-hint">${tAdmin('예: 4일 전부터 100%, 3일 전부터 80% … 0일 전(당일) 0%. 가장 가까운 규정을 적용합니다.')}</p>`)}
+      ${section('취소·환불', '예약자가 직접 취소할 때 남은 일수에 따른 환불 비율입니다. 빈 줄은 무시합니다.', html`<div class="booking-refund-rules">${Array.from({ length: 6 }, (_, index) => settings.refundRules[index]).map((rule, index) => html`<div class="booking-refund-rule">
+        <span class="booking-refund-rule__label">${tAdmin('이용일')}</span>
+        <input id="${'refund-days-' + index}" type="number" name="refund_days" min="0" max="365" inputmode="numeric" value="${rule?.daysBefore ?? ''}" aria-label="${tAdmin('이용일 기준 며칠 전부터') + ' ' + (index + 1)}"/>
+        <span>${tAdmin('일 전부터')}</span>
+        <input id="${'refund-percent-' + index}" type="number" name="refund_percent" min="0" max="100" inputmode="numeric" value="${rule?.percent ?? ''}" aria-label="${tAdmin('예약금 환불 비율(%)') + ' ' + (index + 1)}"/>
+        <span>${tAdmin('% 환불')}</span>
+      </div>`)}</div><p class="field-hint">${tAdmin('예: 4일 전부터 100%, 3일 전부터 80% … 0일 전(당일) 0%. 가장 가까운 규정을 적용합니다.')}</p>`)}
       ${section('안내 문구', '', html`
         ${field('booking-consent', '개인정보 수집·이용 동의 안내', html`<textarea id="booking-consent" name="consentText" maxlength="5000">${settings.consentText}</textarea>`, '비어 있으면 홈페이지에서 예약을 받지 않습니다.')}
         ${field('booking-page-notice', '예약 화면 안내', html`<textarea id="booking-page-notice" name="notice" maxlength="3000">${settings.notice}</textarea>`, '예약 화면 맨 위에 보입니다. 비워도 됩니다.')}
@@ -203,7 +208,7 @@ export function registerBookingAdmin(app: Hono<AppEnv>) {
         .bind(today).all<BookingClosure & { product_name: string | null }>(),
       listBookingProducts(c.env.DB, false),
     ]);
-    return page(c, '휴무일', base + '/closures', () => closureView(results, products, today));
+    return page(c, '휴무일', base + '/closures', () => closureView(results, products, today, c.req.query('drawer') === 'add'));
   });
   app.post(base + '/closures', async c => {
     const denied = guardPost(c);

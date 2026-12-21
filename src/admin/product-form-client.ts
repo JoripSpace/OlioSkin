@@ -3,7 +3,8 @@ const productEditorForm = one('[data-product-form]');
 if (productEditorForm) {
   const form = productEditorForm;
   const id = form.dataset.id;
-  const submit = one('[data-product-submit]');
+  const submitButtons = [...document.querySelectorAll('[data-product-submit]')];
+  const submit = { set disabled(value) { submitButtons.forEach(button => { button.disabled = value; }); } };
   const file = one('[name=digital_file]', form);
   const saleHint = one('[data-product-sale-hint]', form);
   const stock = form.elements.namedItem('stock_quantity');

@@ -1,7 +1,4 @@
 export const PRODUCT_ADMIN_STYLES = String.raw`
-.admin-body .admin-content-frame:has(.catalog-controls){--admin-accent:#2451c5;--admin-accent-strong:#173fa6;--admin-accent-soft:#e9f0ff}
-.admin-body .admin-content-frame:has(.catalog-controls) .button:not(.ghost):not(.secondary):not(.danger){background:var(--admin-accent);border-color:var(--admin-accent);color:#fff}
-.admin-body .admin-content-frame:has(.catalog-controls) .button:not(.ghost):not(.secondary):not(.danger):hover{background:var(--admin-accent-strong)}
 .admin-body .admin-catalog-table th:first-child{width:32%}
 .admin-body .catalog-controls{border-bottom:1px solid var(--admin-line)}
 .admin-body .catalog-filter-form{display:grid;gap:8px;border-bottom:0}
@@ -43,27 +40,27 @@ export const PRODUCT_ADMIN_STYLES = String.raw`
 .admin-body .booking-times-controls .button{flex:0 0 auto;height:var(--admin-control-height);min-height:var(--admin-control-height);border-radius:var(--admin-control-radius)}
 .admin-body .booking-times-chips{display:flex;flex-wrap:wrap;gap:8px;min-height:40px;padding:8px 10px;border:1px solid var(--admin-line);border-radius:var(--admin-control-radius);background:var(--admin-surface,#f8fafc);align-items:center}
 .admin-body .booking-times-empty{font-size:13px;color:var(--admin-muted);padding:2px 4px}
-.admin-body .booking-time-chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 8px 0 12px;border:1px solid rgba(36,81,197,.22);border-radius:var(--admin-control-radius);background:var(--admin-accent-soft,#e9f0ff);color:var(--admin-accent-strong,#173fa6);font-size:13px;font-variant-numeric:tabular-nums}
+.admin-body .booking-time-chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 8px 0 12px;border:1px solid var(--admin-line);border-radius:var(--admin-control-radius);background:var(--admin-accent-soft);color:var(--admin-accent-strong);font-size:13px;font-variant-numeric:tabular-nums}
 .admin-body .booking-time-chip strong{font-weight:700}
 .admin-body .booking-time-chip button{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:0;border-radius:4px;background:none;color:inherit;font-size:15px;line-height:1;padding:0;cursor:pointer;opacity:.75}
-.admin-body .booking-time-chip button:hover{opacity:1;background:rgba(23,63,166,.12)}
+.admin-body .booking-time-chip button:hover{opacity:1;background:rgba(0,0,0,.06)}
 .admin-body .booking-times-presets-panel{margin-top:12px;padding:14px;border:1px solid var(--admin-line-soft);border-radius:var(--admin-control-radius);background:#fff}
 .admin-body .booking-times-presets__bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
 .admin-body .booking-times-presets__label{font-size:13px;font-weight:650;color:var(--admin-ink)}
 .admin-body .booking-minute-tabs{display:inline-grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:3px;border:1px solid var(--admin-line);border-radius:var(--admin-control-radius);background:var(--admin-surface,#f8fafc)}
 .admin-body .booking-minute-tab{height:calc(var(--admin-control-height) - 8px);min-width:56px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--admin-muted);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
 .admin-body .booking-minute-tab:hover{color:var(--admin-ink)}
-.admin-body .booking-minute-tab.is-active{background:#fff;color:var(--admin-accent-strong,#173fa6);box-shadow:0 1px 2px rgba(15,23,42,.08)}
+.admin-body .booking-minute-tab.is-active{background:#fff;color:var(--admin-accent-strong);box-shadow:0 1px 2px rgba(15,23,42,.08)}
 .admin-body .booking-times-presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px}
 .admin-body .booking-time-preset{box-sizing:border-box;height:var(--admin-control-height);padding:0 8px;border-radius:var(--admin-control-radius);border:1px solid var(--admin-line);background:#fff;color:var(--admin-ink);font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;transition:border-color .15s,background-color .15s,color .15s}
-.admin-body .booking-time-preset:hover{border-color:var(--admin-accent,#2451c5);color:var(--admin-accent-strong,#173fa6)}
-.admin-body .booking-time-preset.is-active{background:var(--admin-accent,#2451c5);border-color:var(--admin-accent,#2451c5);color:#fff}
+.admin-body .booking-time-preset:hover{border-color:var(--admin-accent);color:var(--admin-accent-strong)}
+.admin-body .booking-time-preset.is-active{background:var(--admin-accent);border-color:var(--admin-accent);color:#fff}
 .admin-body .booking-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
 .admin-body .booking-weekday-pill{position:relative;box-sizing:border-box;display:flex;align-items:center;justify-content:center;height:var(--admin-control-height);padding:0 8px;border-radius:var(--admin-control-radius);border:1px solid var(--admin-line);background:#fff;color:var(--admin-muted);font-size:14px;font-weight:650;cursor:pointer;user-select:none;transition:border-color .15s,background-color .15s,color .15s}
-.admin-body .booking-weekday-pill:hover{border-color:var(--admin-accent,#2451c5);color:var(--admin-ink)}
+.admin-body .booking-weekday-pill:hover{border-color:var(--admin-accent);color:var(--admin-ink)}
 .admin-body .booking-weekday-pill input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
-.admin-body .booking-weekday-pill:has(input:checked){background:var(--admin-accent,#2451c5);border-color:var(--admin-accent,#2451c5);color:#fff}
-.admin-body .booking-weekday-pill:has(input:focus-visible){outline:2px solid var(--admin-accent,#2451c5);outline-offset:2px}
+.admin-body .booking-weekday-pill:has(input:checked){background:var(--admin-accent);border-color:var(--admin-accent);color:#fff}
+.admin-body .booking-weekday-pill:has(input:focus-visible){outline:2px solid var(--admin-accent);outline-offset:2px}
 .admin-body .booking-extra-fields .booking-subsection__head .button{flex:0 0 auto;height:var(--admin-control-height);min-height:var(--admin-control-height);border-radius:var(--admin-control-radius)}
 .admin-body .booking-extra-fields__list{display:grid;gap:8px;margin-top:4px}
 .admin-body .booking-extra-fields__list:empty{display:none}

@@ -138,6 +138,7 @@ export function registerInventoryPage(app: Hono<AppEnv>) {
           </select>`, filtered ? inventoryPath : '')}
         ${results.length ? inventoryTable(results, canAdjust) : html`<div class="empty admin-empty">
           <strong>${filtered ? tAdmin('조건에 맞는 배송 상품이 없습니다.') : tAdmin('등록된 배송 상품이 없습니다.')}</strong>
+          <p>${filtered ? tAdmin('검색어나 재고 상태를 바꾸거나 초기화해 보세요.') : tAdmin('배송 상품을 등록하면 판매 가능 수량과 주문 예약 수량을 이곳에서 확인할 수 있습니다.')}</p>
           ${filtered ? html`<a class="button ghost small" href=${inventoryPath}>필터 초기화</a>` : html`<a class="button small" href="/admin/shop/products/new?type=physical">배송 상품 등록</a>`}
         </div>`}
         ${pagination(inventoryPath, { page, total, pageSize, q: search, stock })}

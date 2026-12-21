@@ -102,6 +102,7 @@ export type AdminLandingPageOption = {
 };
 
 export const adminLandingPages: readonly AdminLandingPageOption[] = [
+  { id: 'shop-home', moduleId: 'shop', label: '운영 홈', href: '/admin/shop/dashboard' },
   { id: 'booking-products', moduleId: 'shop', productType: 'booking', label: '예약 상품', href: '/admin/shop?type=booking' },
   { id: 'booking-schedule', moduleId: 'shop', productType: 'booking', label: '예약 현황', href: '/admin/shop/bookings/schedule' },
   { id: 'physical-products', moduleId: 'shop', productType: 'physical', label: '배송 상품', href: '/admin/shop?type=physical' },
@@ -645,7 +646,7 @@ const moduleCatalog: Array<Omit<AdminModule, "enabled">> = [
   {
     id: "posts",
     label: "게시판",
-    description: "게시판, FAQ, 상담사례와 대외활동",
+    description: "게시판·게시글과 댓글",
     group: "content",
     adminHref: "/admin/boards",
   },

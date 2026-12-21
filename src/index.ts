@@ -1,13 +1,14 @@
 import { isValidNewPassword } from './lib/password-policy.ts';
 import { postSlugValue } from './lib/validation.ts';
 import { parseAdminLocale, readAdminLocale, saveAdminLocale, tAdmin, withAdminLocale } from './admin/locale.ts';
-import { accountCaptchaModes, accountCaptchaStrengths, captchaEnabled, captchaScopeKey, captchaScopes, captchaSettingsKeys, type CaptchaScope } from './modules/users/captcha-settings.ts';
+import { adminCaptchaChallengePath, accountCaptchaModes, accountCaptchaStrengths, captchaEnabled, captchaScopeKey, captchaScopes, captchaSettingsKeys, type CaptchaScope } from './modules/users/captcha-settings.ts';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { CLIENT_JS } from './client.ts';
 import { registerCmsUpdates, CMS_UPDATE_JS } from './admin/cms-update.ts';
 import { localizedAdminClient } from './admin/client-locale.ts';
+import { ADMIN_CSS_HREF, ADMIN_JS_HREF } from './admin/asset-urls.ts';
 import { registerCmsDeliveryApi } from './cms/delivery.ts';
 import { internalCmsRequests } from './cms/internal-request.ts';
 import { QUILL_JS } from './vendor/quill.ts';
@@ -28,6 +29,7 @@ import {
   adminInquiriesPage,
   adminInquirySettingsPage,
   adminInquiryDetailPage,
+  adminNotFoundPage,
   adminLoginPage,
   adminOnboardingPage,
   adminMediaPage,
@@ -81,7 +83,7 @@ import {
 import { auditFor, auditStatement } from './admin/audit.ts';
 import { adminAuthHref, adminReturnTo, redirectToAdminAuth, requireApiPermission, requireEnabledModule, requireModulePage, requirePagePermission } from './admin/access.ts';
 import { hasPermission, isSuperAdmin, permissionForModule, type AdminPermission, type AdminRole } from './admin/permissions.ts';
-import { adminLandingPages, adminLandingSettingKey, adminNavigation, adminSettingsSections, buildShopNavCounts, formatAdminNavCount, readEnabledModuleIds, validateModuleConfiguration, fixedAdminModules, retainedAdminModules, moduleConfigurationMessage, normalizeModuleIds, parseProductMenuTypes, parseStoredProductMenuTypes, productMenuSettingKey, readProductMenuTypes } from './admin/modules.ts';
+import { adminLandingPages, adminLandingSettingKey, adminNavigation, adminSettingsSections, buildInquiryNavCounts, buildShopNavCounts, formatAdminNavCount, readEnabledModuleIds, validateModuleConfiguration, fixedAdminModules, retainedAdminModules, moduleConfigurationMessage, normalizeModuleIds, parseProductMenuTypes, parseStoredProductMenuTypes, productMenuSettingKey, readProductMenuTypes } from './admin/modules.ts';
 import { mediaPolicyKeys, mediaPolicyFromSettings, mediaPolicyOptions, mediaStorageKeysFromHtml, mediaTypeAllowed, syncMediaUsage, syncMediaUsageList } from './admin/media.ts';
 import { ApiError } from './lib/errors.ts';
 import { sanitizeRichText } from './modules/posts/rich-text.ts';
@@ -179,7 +181,7 @@ app.use('*', async (c, next) => {
   const isCmsDeliveryRequest = path === '/api/cms/v1' || path.startsWith('/api/cms/v1/');
   const isAdminAsset = path.startsWith('/assets/') || path.startsWith('/media/') || path === '/favicon.svg' || path === '/favicon.ico' || path === '/health';
   const isPublicModuleRequest = /^\/(?:account|shop|cart|courses)(?:\/|$)/.test(path) || /^\/api\/payments(?:\/|$)/.test(path);
-  const isAltchaChallenge = path === '/altcha/challenge';
+  const isAltchaChallenge = path === adminCaptchaChallengePath;
   const isAllowedRequest = isAdminRequest || isCmsDeliveryRequest || isAdminAsset || isPublicModuleRequest || isAltchaChallenge || path === '/';
   const blockedPublicGet = !isAllowedRequest && c.req.method === 'GET' && !path.startsWith('/api/');
   if (!isAllowedRequest && !blockedPublicGet) {
@@ -231,6 +233,14 @@ app.use('*', async (c, next) => {
         (SELECT COUNT(*) FROM refunds WHERE status='completed') AS refund_completed,
         (SELECT COUNT(*) FROM products WHERE status='active' AND catalog_type='physical' AND stock_quantity-reserved_quantity<=low_stock_threshold) AS low_stock`).first<Record<string, number>>().then(buildShopNavCounts).catch(() => buildShopNavCounts(null))
     : Promise.resolve({} as Record<string, number>);
+  const inquiryNavCountsPromise = path.startsWith('/admin') && shellActor && enabledModules.has('inquiries')
+    ? c.env.DB.prepare(`SELECT COUNT(*) AS all_inquiries,
+        COALESCE(SUM(status='received'),0) AS received,
+        COALESCE(SUM(status='reviewing'),0) AS reviewing,
+        COALESCE(SUM(status='replied'),0) AS replied,
+        COALESCE(SUM(status='closed'),0) AS closed
+        FROM inquiries`).first<Record<string, number>>().then(buildInquiryNavCounts).catch(() => buildInquiryNavCounts(null))
+    : Promise.resolve({} as Record<string, number>);
   await next();
   if (blockedPublicGet) {
     c.res = new Response('Not Found', {
@@ -276,10 +286,12 @@ app.use('*', async (c, next) => {
       if (id === 'modules' && actor && !isSuperAdmin(actor.role)) return false;
       return !actor || !permission || hasPermission(actor.role, permission);
     }));
-    const [shopNavCounts, productMenuTypes] = await Promise.all([
+    const [shopCounts, inquiryCounts, productMenuTypes] = await Promise.all([
       shopNavCountsPromise,
+      inquiryNavCountsPromise,
       usesUnifiedNavigation && visibleModules.has('shop') ? readProductMenuTypes(c.env.DB) : undefined,
     ]);
+    const shopNavCounts: Record<string, number> = { ...shopCounts, ...inquiryCounts };
     let rewrittenBody = htmlBody
       .replace(/<!-- admin-navigation:start -->[\s\S]*?<!-- admin-navigation:end -->/, () => withAdminLocale(c.get('adminLocale'), () => String(renderAdminNavigation(c.req.url, visibleModules, {
         boards,
@@ -372,8 +384,6 @@ app.get('/assets/site.css', (c) => {
 });
 // 빌드가 아래 주소의 버전을 실제 자산 해시로 바꾼다. 배포가 전파되는 동안 이전 워커가 새 버전 주소를
 // 받아 응답하면 엣지에 옛 내용이 1년간 고정되므로, 현재 버전이 아닌 요청은 캐시하지 않는다.
-const ADMIN_CSS_HREF = '/assets/admin.css?v=20261210-6';
-const ADMIN_JS_HREF = '/assets/admin.js?v=20261215-1';
 function adminAssetCacheControl(requested: string | undefined, href: string) {
   return requested === href.split('?v=')[1] ? 'public, max-age=31536000, immutable' : 'no-store';
 }
@@ -1253,7 +1263,7 @@ app.get('/admin/inquiries/:id', async (c) => {
   )
     .bind(c.req.param('id'))
     .first<InquiryRow>();
-  if (!item) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (!item) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   const contact = await decryptJson<{ name: string; phone: string; email: string }>(
     item.contact_cipher,
     c.env.DATA_ENCRYPTION_KEY,
@@ -1283,7 +1293,7 @@ app.get('/admin/boards', async (c) => {
   let settingsFields: BoardField[] = [];
   if (drawer === 'settings') {
     settingsBoard = boards.find((board) => board.slug === (c.req.query('board') || ''));
-    if (!settingsBoard) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+    if (!settingsBoard) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   }
   const settingsFieldsByBoard = Object.fromEntries(boards.map((board) => [
     board.slug,
@@ -1301,7 +1311,7 @@ app.get('/admin/boards/settings', async (c) => {
   const denied = await requireAdminPage(c, 'content.manage');
   if (denied) return denied;
   const board = await getBoard(c.env.DB, c.req.query('board') || 'notice', true);
-  if (!board) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (!board) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   const tab = c.req.query('tab') || 'basic';
   const fields = await listBoardFields(c.env.DB, board.slug, true);
   return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminBoardEditorPage(board, true, tab, fields))));
@@ -1310,7 +1320,7 @@ app.get('/admin/boards/:slug/settings', async (c) => {
   const denied = await requireAdminPage(c, 'content.manage');
   if (denied) return denied;
   const board = await getBoard(c.env.DB, c.req.param('slug'), true);
-  if (!board) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (!board) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   const tab = c.req.query('tab') || 'basic';
   if (tab === 'access') {
     const shopDenied = await requireModulePage(c, 'shop') || await requirePagePermission(c, 'shop.manage');
@@ -1390,7 +1400,7 @@ app.get('/admin/boards/:slug/new', async (c) => {
   const denied = await requireAdminPage(c, 'content.manage');
   if (denied) return denied;
   const board = await getBoard(c.env.DB, c.req.param('slug'), true);
-  if (!board) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (!board) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   const fields = await listBoardFields(c.env.DB, board.slug, false);
   return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminContentEditorPage('post', undefined, [], board.slug, fields, {}, board.name))));
 });
@@ -1398,7 +1408,7 @@ app.get('/admin/boards/:slug/order', async (c) => {
   const denied = await requireAdminPage(c, 'content.manage');
   if (denied) return denied;
   const board = await getBoard(c.env.DB, c.req.param('slug'), true);
-  if (!board || board.slug === 'activity') return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (!board || board.slug === 'activity') return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   const posts = await c.env.DB.prepare(`SELECT id,title FROM posts WHERE board=? AND deleted_at IS NULL ORDER BY ${boardPostOrder(board)}`)
     .bind(board.slug).all<{ id: number; title: string }>();
   return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminBoardOrderPage(board, posts.results))));
@@ -1408,14 +1418,14 @@ app.get('/admin/boards/:slug/:id', async (c) => {
   if (denied) return denied;
   const board = await getBoard(c.env.DB, c.req.param('slug'), true);
   const id = Number(c.req.param('id'));
-  if (!board || !Number.isSafeInteger(id) || id < 1) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (!board || !Number.isSafeInteger(id) || id < 1) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   const item = await c.env.DB.prepare(
     `SELECT id,slug,type,status,board,category,display_order,
       title,excerpt,body,published_at,scheduled_at,seo_title,seo_description,image_key,image_alt,
       visibility,approval_status,created_at,updated_at
      FROM posts WHERE id=? AND board=? AND deleted_at IS NULL`,
   ).bind(id, board.slug).first<Record<string, unknown>>();
-  if (!item) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (!item) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   const terms = await postTerms(c.env.DB, id);
   const fieldValues = await getPostFieldValues(c.env.DB, id, board.slug, true);
   return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminContentEditorPage('post', { ...item, categories: terms.categories.join(', '), tags: terms.tags.join(', ') }, [], board.slug, fieldValues, fieldValueMap(fieldValues), board.name))));
@@ -1428,7 +1438,7 @@ async function renderAdminPostList(c: Context<AppEnv>, boardSlug = c.req.query('
     c.env.DB.prepare('SELECT slug,name FROM boards ORDER BY name,slug').all<{ slug: string; name: string }>(),
     boardSlug ? getBoard(c.env.DB, boardSlug, true) : null,
   ]);
-  if (boardSlug && !board) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (boardSlug && !board) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   if (board && settingsDrawerOpen) {
     const params = new URLSearchParams({ drawer: 'settings', board: board.slug, tab: c.req.query('tab') || 'basic' });
     return c.redirect('/admin/boards?' + params.toString());
@@ -1518,12 +1528,12 @@ app.get('/admin/posts/:id/preview', async (c) => {
   const denied = await requireAdminPage(c, 'content.read');
   if (denied) return denied;
   const id = Number(c.req.param('id'));
-  if (!Number.isSafeInteger(id) || id < 1) return c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  if (!Number.isSafeInteger(id) || id < 1) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   const post = await c.env.DB.prepare(
     `SELECT id,slug,title,excerpt,body,seo_title,seo_description,image_key,image_alt,
      COALESCE(published_at,scheduled_at,created_at) published_at FROM posts WHERE id=?`,
   ).bind(id).first<Record<string, unknown>>();
-  return post ? c.html(withAdminLocale(c.get('adminLocale'), () => postPage(post))) : c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404);
+  return post ? c.html(withAdminLocale(c.get('adminLocale'), () => postPage(post))) : c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
 });
 app.get('/admin/settings/:section?', async (c) => {
   const sectionId = c.req.param('section');
@@ -1624,7 +1634,7 @@ registerShopPublicRoutes(app);
 registerLmsPublicRoutes(app);
 
 app.use('/api/admin/*', bodyLimit({ maxSize: 55 * 1024 * 1024 }));
-app.get('/altcha/challenge', async c => {
+app.get(adminCaptchaChallengePath, async c => {
   const scope = c.req.query('scope');
   if (scope !== 'admin_login' && scope !== 'order') return c.notFound();
   if (scope === 'order' && !c.get('enabledModuleIds').has('shop')) return c.notFound();
@@ -3164,8 +3174,9 @@ app.post('/api/admin/settings', async (c) => {
   for (const name of Object.keys(captchaScopes)) {
     const key = captchaScopeKey(name as CaptchaScope);
     if (!fields.includes(key)) continue;
-    const value = data[key];
-    if (value !== '0' && value !== '1') return c.json({ error: 'invalid_input' }, 400);
+    const raw = data[key];
+    const value = raw === true || raw === '1' ? '1' : raw === false || raw === '0' ? '0' : null;
+    if (value === null) return c.json({ error: 'invalid_input' }, 400);
     if (value === '1' && !c.env.ALTCHA_SECRET?.trim()) return c.json({ error: 'captcha_unavailable', message: 'ALTCHA 연결을 확인해 주세요.' }, 409);
     values[key] = value;
   }
@@ -3330,7 +3341,11 @@ app.post('/api/admin/password', async (c) => {
 });
 
 app.get('/health', (c) => c.json({ ok: true }));
-app.notFound((c) => c.html(withAdminLocale(c.get('adminLocale'), () => notFoundPage()), 404));
+app.notFound((c) => {
+  const path = new URL(c.req.url).pathname;
+  const adminPage = (path === '/admin' || path.startsWith('/admin/')) && Boolean(c.get('adminActor'));
+  return c.html(withAdminLocale(c.get('adminLocale'), () => adminPage ? adminNotFoundPage() : notFoundPage()), 404);
+});
 app.onError((error, c) => {
   if (error instanceof ApiError) {
     return new Response(JSON.stringify({

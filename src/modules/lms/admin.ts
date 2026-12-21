@@ -161,6 +161,7 @@ export function courseEditorPage(item?: CourseRow, lessons: LessonRow[] = [], {
     <section class="panel editor-panel course-editor-panel course-lessons-panel" id="course-panel-lessons" ${panel('lessons')} data-lesson-batch data-course-id="${item?.id ?? ''}">
       <div class="panel-heading"><div><h3>영상·차시</h3>${editing ? '' : html`<p class="muted">추가한 차시는 강의와 함께 저장됩니다.</p>`}</div><div class="admin-heading-actions"><button class="button ghost" type="button" data-lesson-add>새 차시 추가</button>${editing ? html`<button class="button" type="button" data-lesson-batch-save>차시 변경사항 저장</button>` : ''}</div></div>
       <div class="lesson-list" data-lesson-list>${lessons.map(lesson => lessonForm(item!.id, lesson))}</div>
+      <div class="empty admin-empty lesson-empty"><strong>${tAdmin('아직 등록된 차시가 없습니다.')}</strong><p>${tAdmin('새 차시 추가를 눌러 영상과 학습 내용을 등록하세요.')}</p></div>
       <template data-lesson-template>${lessonForm(item?.id ?? '', undefined, true, nextOrder)}</template>
     </section>
   </div>`, fromShop ? '/admin/shop' : item ? '/admin/lms/courses/' + item.id : '/admin/lms/courses/new');

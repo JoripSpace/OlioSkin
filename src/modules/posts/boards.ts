@@ -1,5 +1,6 @@
 import { optionalTextValue, requiredText, slugValue } from '../../lib/validation.ts';
 import { activityFieldValueSql } from './fields.ts';
+import { resolveAttachmentBytes } from './attachment-size.ts';
 
 export const boardTypes = ['post', 'faq', 'case', 'activity'] as const;
 export const boardAccess = ['disabled', 'admin', 'members', 'public'] as const;
@@ -54,7 +55,7 @@ export function boardSettingsInput(data: Record<string, unknown>, current?: Part
   const commentAccessValue = String(data.comment_access ?? current?.comment_access ?? 'disabled') as CommentAccess;
   const approvalPolicy = String(data.approval_policy ?? current?.approval_policy ?? 'guest') as ApprovalPolicy;
   const postsPerPage = Number(data.posts_per_page ?? current?.posts_per_page ?? 20);
-  const maxAttachmentBytes = Number(data.max_attachment_bytes ?? current?.max_attachment_bytes ?? 10 * 1024 * 1024);
+  const maxAttachmentBytes = resolveAttachmentBytes(data, current?.max_attachment_bytes);
   if (!name || !slug || !boardTypes.includes(boardType) || description === null
     || !boardSorts.includes(defaultSort as (typeof boardSorts)[number])
     || !editorTypes.includes(editorType as (typeof editorTypes)[number])
@@ -62,7 +63,7 @@ export function boardSettingsInput(data: Record<string, unknown>, current?: Part
     || !commentAccess.includes(commentAccessValue)
     || !approvalPolicies.includes(approvalPolicy)
     || !Number.isInteger(postsPerPage) || postsPerPage < 1 || postsPerPage > 100
-    || !Number.isInteger(maxAttachmentBytes) || maxAttachmentBytes < 0 || maxAttachmentBytes > 50 * 1024 * 1024) {
+    || maxAttachmentBytes === null) {
     return null;
   }
   return {

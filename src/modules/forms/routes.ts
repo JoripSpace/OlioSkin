@@ -45,7 +45,8 @@ function editor(form?: FormRow) {
       <div class="admin-page-heading">
         <h2>${title}</h2>
         <div class="admin-heading-actions">
-          ${form ? html`<a class="button ghost" href=${'/admin/forms/' + encodeURIComponent(form.id) + '/submissions'}>신청 내역</a>` : ''}
+          <a class="button ghost" href="/admin/forms">${tAdmin('목록으로')}</a>
+          ${form ? html`<a class="button ghost" href=${'/admin/forms/'+ encodeURIComponent(form.id) + '/submissions'}>신청 내역</a>` : ''}
           <button class="button" type="submit">양식 저장</button>
         </div>
       </div>
@@ -145,7 +146,7 @@ export function registerApplicationForms(app:Hono<AppEnv>){
             <td data-label="신청"><a class="table-action" href="/admin/forms/${row.id}/submissions">${row.submission_count}건 보기</a></td>
             <td data-label="관리"><a class="button ghost small" href="/admin/forms/${row.id}/edit">편집</a></td>
           </tr>`)}</tbody>
-        </table></div>` : html`<div class="empty admin-empty"><strong>등록된 양식이 없습니다.</strong><p>새 양식을 추가해 상담·행사 접수를 시작할 수 있습니다.</p></div>`}
+        </table></div>` : q ? html`<div class="empty admin-empty"><strong>${tAdmin('조건에 맞는 양식이 없습니다.')}</strong><p>${tAdmin('검색어를 바꾸거나 초기화해 보세요.')}</p><a class="button ghost small" href="/admin/forms">${tAdmin('필터 초기화')}</a></div>` : html`<div class="empty admin-empty"><strong>등록된 양식이 없습니다.</strong><p>새 양식을 추가해 상담·행사 접수를 시작할 수 있습니다.</p></div>`}
         ${pagination('/admin/forms', { page, total: count?.count || 0, pageSize: size })}
       </section>`, '/admin/forms')));
   });
@@ -199,7 +200,7 @@ export function registerApplicationForms(app:Hono<AppEnv>){
     if(status&&!submissionStatuses.includes(status as SubmissionStatus))return c.notFound();
     const where=`form_id=?${status?' AND status=?':''}`,values=status?[form.id,status]:[form.id];
     const [rows,count]=await Promise.all([c.env.DB.prepare(`SELECT id,status,created_at FROM form_submissions WHERE ${where} ORDER BY created_at DESC,id LIMIT ? OFFSET ?`).bind(...values,size,(page-1)*size).all<{id:string;status:SubmissionStatus;created_at:number}>(),c.env.DB.prepare(`SELECT COUNT(*) count FROM form_submissions WHERE ${where}`).bind(...values).first<{count:number}>()]);
-    return c.html(withAdminLocale(c.get('adminLocale'), () => adminLayout(tAdmin('신청 내역'),html`${adminListHeading(form.title+tAdmin(' 신청 내역'),tAdmin('연락처와 신청 내용은 권한을 확인한 상세 화면에서 표시합니다.'),count?.count||0,html`<a href="/admin/forms" class="button ghost">양식 목록</a>`)}<form class="panel" method="get"><label>상태<select name="status"><option value="">전체</option>${submissionStatuses.map(value=>html`<option value="${value}"${value===status?html` selected`:''}>${tAdmin(submissionLabels[value])}</option>`)}</select></label><button class="button ghost">조회</button></form><section class="panel"><table class="admin-table"><thead><tr><th>접수번호</th><th>상태</th><th>접수일</th></tr></thead><tbody>${rows.results.map(row=>html`<tr><td data-label="접수번호"><a href="/admin/forms/submissions/${row.id}">${row.id.slice(0,12)}</a></td><td data-label="상태">${adminListStatus(row.status, row.id.slice(0,12), submissionLabels, row.status !== 'cancelled' && hasPermission(c.get('adminActor').role, 'inquiries.manage') ? '/api/admin/forms/submissions/' + encodeURIComponent(row.id) : '', { confirm: { cancelled: '신청을 취소할까요?' } })}</td><td data-label="접수일">${formatDate(row.created_at)}</td></tr>`)}</tbody></table>${!rows.results.length?html`<p class="empty">접수 내역이 없습니다.</p>`:''}${pagination(`/admin/forms/${form.id}/submissions`,{page,total:count?.count||0,pageSize:size})}</section>`,'/admin/forms')));
+    return c.html(withAdminLocale(c.get('adminLocale'), () => adminLayout(tAdmin('신청 내역'),html`<div class="admin-breadcrumb"><a href="/admin/forms">신청 접수</a><span aria-hidden="true">/</span><span>신청 내역</span></div>${adminListHeading(form.title,tAdmin('연락처와 신청 내용은 권한을 확인한 상세 화면에서 표시합니다.'),count?.count||0,html`<a href=${'/admin/forms/'+encodeURIComponent(form.id)+'/edit'} class="button ghost">양식 편집</a>`)}<section class="panel admin-list-panel"><form class="admin-list-filters" method="get" data-admin-filters><select name="status" aria-label="${tAdmin('상태')}"><option value="">전체 상태</option>${submissionStatuses.map(value=>html`<option value="${value}"${value===status?html` selected`:''}>${tAdmin(submissionLabels[value])}</option>`)}</select><button class="button ghost small" type="submit">조회</button>${status?html`<a class="admin-filter-reset" href="/admin/forms/${form.id}/submissions">필터 초기화</a>`:''}</form>${rows.results.length?html`<table class="admin-table"><thead><tr><th>접수번호</th><th>상태</th><th>접수일</th></tr></thead><tbody>${rows.results.map(row=>html`<tr><td data-label="접수번호"><a href="/admin/forms/submissions/${row.id}">${row.id.slice(0,12)}</a></td><td data-label="상태">${adminListStatus(row.status, row.id.slice(0,12), submissionLabels, row.status !== 'cancelled' && hasPermission(c.get('adminActor').role, 'inquiries.manage') ? '/api/admin/forms/submissions/' + encodeURIComponent(row.id) : '', { confirm: { cancelled: '신청을 취소할까요?' } })}</td><td data-label="접수일">${formatDate(row.created_at)}</td></tr>`)}</tbody></table>`:html`<div class="empty admin-empty"><strong>${status?tAdmin('이 상태의 신청이 없습니다.'):tAdmin('아직 접수된 신청이 없습니다.')}</strong></div>`}${pagination(`/admin/forms/${form.id}/submissions`,{page,total:count?.count||0,pageSize:size})}</section>`,'/admin/forms')));
   });
   app.get('/admin/forms/submissions/:id',async c=>{
     const denied=await requireModulePage(c,'forms');if(denied)return denied;

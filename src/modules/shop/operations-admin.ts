@@ -289,7 +289,7 @@ export function registerShopOperationsPages(app: Hono<AppEnv>) {
     if (denied) return denied;
     const {results}=await c.env.DB.prepare(`SELECT m.id,m.zone_id,z.name zone_name,z.postal_patterns_json,m.method_type,m.name,m.fee_amount,m.free_over_amount,m.enabled FROM shipping_methods m JOIN shipping_zones z ON z.id=m.zone_id ORDER BY z.sort_order,m.sort_order,m.created_at`).all<ShippingMethodRow>();
     const status=c.req.query('status');
-    return c.html(withAdminLocale(c.get('adminLocale'), () => shippingPage(results,status==='created'?'배송 방법을 추가했습니다.':status==='disabled'?'배송 방법을 중지했습니다.':'',hasPermission(c.get('adminActor').role,'shop.settings.manage'))));
+    return c.html(withAdminLocale(c.get('adminLocale'), () => shippingPage(results,status==='created'?'배송 방법을 추가했습니다.':status==='disabled'?'배송 방법을 중지했습니다.':'',hasPermission(c.get('adminActor').role,'shop.settings.manage'),c.req.query('drawer')==='add')));
   });
 
   app.post('/admin/shop/shipping',async c=>{
@@ -406,7 +406,7 @@ export function registerShopOperationsPages(app: Hono<AppEnv>) {
     const [settings,rates,evidenceRows]=await Promise.all([readShopSettings(c.env.DB),c.env.DB.prepare(`SELECT r.id,c.name class_name,c.code,r.rate_basis_points,r.prices_include_tax,r.shipping_taxable,r.enabled FROM tax_rates r JOIN tax_classes c ON c.id=r.tax_class_id ORDER BY r.priority,r.created_at`).all<TaxRateRow>(),c.env.DB.prepare(`SELECT e.id,e.order_id,o.order_number,e.request_type,e.status,e.request_cipher,e.issued_reference,e.created_at FROM order_evidence_requests e JOIN orders o ON o.id=e.order_id ORDER BY e.created_at DESC LIMIT 500`).all<{id:string;order_id:string;order_number:string;request_type:string;status:string;request_cipher:string;issued_reference:string|null;created_at:number}>()]);
     const evidence:EvidenceRequestRow[]=[];for(const row of evidenceRows.results){try{const request=await decryptJson<{identifier?:string;email?:string}>(row.request_cipher,c.env.DATA_ENCRYPTION_KEY);evidence.push({...row,identifier:request.identifier??'',email:request.email??''});}catch{evidence.push({...row,identifier:'복호화 오류',email:''});}}
     const state=c.req.query('status');
-    return c.html(withAdminLocale(c.get('adminLocale'), () => taxesPage(settings,rates.results,evidence,state==='created'?'세율을 추가했습니다.':state==='evidence'?'증빙 상태를 변경했습니다.':'')));
+    return c.html(withAdminLocale(c.get('adminLocale'), () => taxesPage(settings,rates.results,evidence,state==='created'?'세율을 추가했습니다.':state==='evidence'?'증빙 상태를 변경했습니다.':'',c.req.query('drawer')==='add')));
   });
 
   app.post('/admin/shop/taxes',async c=>{
