@@ -163,8 +163,10 @@ function deliveryStep(state:EntryState){
 
 function reasonStep(state:EntryState){
   const {values,errors}=state;
+  const selected=state.products.find(p=>p.id===values.productId);
+  const reasonStepNo=selected&&(selected.catalog_type==='vod'||selected.catalog_type==='physical')?5:4;
   return html`<section class="panel order-entry-step" aria-labelledby="order-entry-reason-title">
-    ${stepHead(5,'order-entry-reason-title','등록 사유','주문 이력과 감사 기록에 남습니다.')}
+    ${stepHead(reasonStepNo,'order-entry-reason-title','등록 사유','주문 이력과 감사 기록에 남습니다.')}
     <div class="order-entry-presets" aria-label="자주 쓰는 사유">${REASON_PRESETS.map(text=>html`<button type="button" class="filter-chip" data-reason-preset="${tAdmin(text)}">${tAdmin(text)}</button>`)}</div>
     <label class="order-entry-sr" for="order-entry-reason">등록 사유</label>
     <textarea id="order-entry-reason" name="reason" required minlength="2" maxlength="500" rows="3" placeholder="예: 11/18 계좌이체 입금 확인 (입금자명 홍길동)" aria-invalid="${errors.reason?'true':'false'}"${errors.reason?html` aria-describedby="order-entry-reason-error"`:''}>${values.reason}</textarea>

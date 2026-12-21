@@ -58,9 +58,9 @@ test("쇼핑 대시보드는 샘플 수치 대신 전달된 실제 집계만 표
     ),
   );
   assert.match(page, /운영 준비/);
-  assert.match(page, /dashboard-priority/);
-  assert.match(page, /dashboard-status-stats/);
-  assert.match(page, /admin-dashboard-grid/);
+  assert.match(page, /class="home-stats"/);
+  assert.match(page, /class="home-grid"/);
+  assert.match(page, /지금 처리할 일/);
   assert.doesNotMatch(page, /shop-dashboard-metrics|shop-dashboard-grid/);
   assert.match(page, /고객 결제수단 1개 이상 활성화/);
   assert.doesNotMatch(page, /1,234|샘플/);

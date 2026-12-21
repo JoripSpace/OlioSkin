@@ -25,11 +25,11 @@ export function bookingFieldsSection(details?: BookingDetails | null) {
       <div class="panel-heading"><h3>${tAdmin('예약 정보')}</h3></div>
       <div class="field-grid">
         ${field('booking-deposit', '단위당 예약금(원)', html`<input id="booking-deposit" name="booking_deposit" type="number" min="0" max="100000000" value="${details?.deposit ?? 0}" required/>`,
-          '무통장으로 미리 받는 금액입니다. 판매 가격과 같으면 전액 선입금, 0원이면 입금 없이 바로 확정됩니다. 나머지는 현장 결제로 안내합니다.')}
+          '미리 받는 금액입니다. 0원이면 입금 없이 바로 확정되고, 나머지는 현장 결제입니다.')}
         ${field('booking-unit', '수량 단위', html`<input id="booking-unit" name="booking_unit_label" maxlength="10" value="${details?.unit_label ?? '명'}" required/>`, '예약 수량을 세는 단위입니다. 예: 명, 팀, 개, 실')}
         ${field('booking-capacity', '정원', html`<input id="booking-capacity" name="booking_capacity" type="number" min="1" max="10000" value="${details?.capacity ?? 10}" required/>`, '수량 단위 기준입니다. 회차 방식은 회차당, 하루 단위는 하루 전체 정원입니다.')}
         ${field('booking-group', '정원 공유 그룹', html`<input id="booking-group" name="booking_capacity_group" maxlength="40" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value="${details?.capacity_group ?? ''}" placeholder="workshop"/>`,
-          '같은 공간·담당자를 쓰는 상품끼리 같은 이름을 넣으면 같은 날짜·회차의 예약 수량을 함께 계산합니다. 비우면 상품별로 따로 계산합니다.')}
+          '같은 이름을 넣은 상품끼리 정원을 함께 씁니다. 비우면 상품별로 계산합니다.')}
         ${field('booking-min', '1건 최소 수량', html`<input id="booking-min" name="booking_min_quantity" type="number" min="1" max="10000" value="${details?.min_quantity ?? 1}" required/>`)}
         ${field('booking-max', '1건 최대 수량', html`<input id="booking-max" name="booking_max_quantity" type="number" min="1" max="10000" value="${details?.max_quantity ?? 10}" required/>`)}
         ${field('booking-duration', '소요 시간(분)', html`<input id="booking-duration" name="booking_duration_minutes" type="number" min="1" max="1440" value="${details?.duration_minutes ?? ''}"/>`)}

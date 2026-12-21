@@ -19,7 +19,7 @@ import {
 } from '../../security.ts';
 import { layout } from '../../site.ts';
 import type { AppEnv } from '../../types.ts';
-import { captchaEnabled, captchaSettingsKeys } from './captcha-settings.ts';
+import { memberCaptchaChallengePath, captchaEnabled, captchaSettingsKeys } from './captcha-settings.ts';
 import { accountCaptchaWidget, captchaChallenge, createAccountCaptcha, verifyAccountCaptcha } from './captcha.ts';
 import {
   fieldOptions,
@@ -129,7 +129,7 @@ function forgotPage(message = '', previewUrl = '') {
 }
 
 function resetPage(token: string, message = '') {
-  return accountShell('새 비밀번호 설정', html`<div class="account-heading"><h1>새 비밀번호 설정</h1><p>새 비밀번호를 저장하면 기존 로그인은 모두 종료됩니다.</p></div>${message ? alert(message) : ''}<form class="panel account-form" method="post" action="/account/reset-password"><input type="hidden" name="token" value=${token}/><div class="field"><label for="reset-password">새 비밀번호</label><input id="reset-password" name="password" type="password" minlength="${PASSWORD_MIN_LENGTH}" maxlength="${PASSWORD_MAX_LENGTH}" autocomplete="new-password" required/></div><div class="field"><label for="reset-confirm">새 비밀번호 확인</label><input id="reset-confirm" name="passwordConfirm" type="password" minlength="${PASSWORD_MIN_LENGTH}" maxlength="${PASSWORD_MAX_LENGTH}" autocomplete="new-password" required/></div><button class="button" type="submit">비밀번호 변경</button></form>`);
+  return accountShell('새 비밀번호 설정', html`<div class="account-heading"><h1>새 비밀번호 설정</h1><p>새 비밀번호를 저장하면 기존 로그인은 모두 종료됩니다.</p></div>${message ? alert(message) : ''}<form class="panel account-form" method="post" action="/account/reset-password"><input type="hidden" name="token" value=${token} /><div class="field"><label for="reset-password">새 비밀번호</label><input id="reset-password" name="password" type="password" minlength="${PASSWORD_MIN_LENGTH}" maxlength="${PASSWORD_MAX_LENGTH}" autocomplete="new-password" required/></div><div class="field"><label for="reset-confirm">새 비밀번호 확인</label><input id="reset-confirm" name="passwordConfirm" type="password" minlength="${PASSWORD_MIN_LENGTH}" maxlength="${PASSWORD_MAX_LENGTH}" autocomplete="new-password" required/></div><button class="button" type="submit">비밀번호 변경</button></form>`);
 }
 
 function dashboardPage(user: { name: string; email: string }, orders: number, enrollments: number) {
@@ -244,7 +244,7 @@ export function registerUserPublicRoutes(app: Hono<AppEnv>) {
     return c.html(registerPage(enabled ? settings : { ...settings, registration_enabled: '0' }, '', '', metaFields));
   });
 
-  app.get('/account/altcha/challenge', async (c) => {
+  app.get(memberCaptchaChallengePath, async (c) => {
     if (!moduleIsEnabled('users')) return c.notFound();
     const scope = c.req.query('scope') ?? 'registration';
     if (scope !== 'member_login' && scope !== 'registration') return c.notFound();

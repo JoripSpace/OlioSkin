@@ -37,6 +37,9 @@ import {
   adminListFilters,
   adminListHeading,
   adminListStatus,
+  adminCreateDrawer,
+  adminCreateDrawerHref,
+  adminDrawerActions,
   adminOrderControls,
   adminOrderHelp,
   adminOrderToggle,
@@ -230,7 +233,7 @@ function catalogControls(filters: ShopFilters) {
         ${queries.product ? html`<input type="hidden" name="product" value="${queries.product}"/>` : ''}
         ${filters.passList ? '' : select('status','상태',Object.entries(courseStatusLabels))}
         ${choices.slice(filters.passList ? 1 : 2,4).map(([key,label,items])=>select(key,label,items))}
-        ${filters.passList ? '' : select('pass','수강권 포함 여부',[['included','수강권에 포함된 강의']])}`,
+        ${filters.passList ? '' : select('pass','수강권',[['included','수강권에 포함된 강의']])}`,
       narrowed ? listHref : '');
   }
   const selected = Object.entries(queries).filter(([key,value])=>value && key !== 'type');
@@ -359,6 +362,11 @@ export function shopPage(
   const productCreateUrl = filters.catalogType ? productRegistrationHref(filters.catalogType) : '';
   const listTitle = filters.passList ? tAdmin('수강권 목록') : filters.catalogType === 'vod' ? tAdmin('강의 목록')
     : filters.catalogType ? tAdmin(catalogTypes[filters.catalogType]) + ' ' + tAdmin('목록') : tAdmin('상품 목록');
+  const narrowedList = narrowedCatalog || Boolean(filters.search);
+  const canCreateFromEmpty = filters.passList ? canEditPass : Boolean(productCreateUrl && filters.canManageShop && (filters.catalogType !== 'vod' || filters.canManageCourses));
+  const emptyCreateAction = canCreateFromEmpty
+    ? html`<a class="button" href=${filters.passList ? coursePassHref() : productCreateUrl}>${filters.passList ? tAdmin('첫 수강권 등록') : courseList ? tAdmin('첫 강의 등록') : tAdmin('첫 상품 등록')}</a>`
+    : '';
   const itemEditorHref = (item: ProductRow) => filters.passList && canEditPass ? coursePassHref(item.id) : productEditHref(item);
   const exportQuery = new URLSearchParams({
     q: filters.search ?? "",
@@ -378,7 +386,7 @@ export function shopPage(
     ${bookingOrders ? html`<input type="hidden" name="type" value="booking" />` : ''}
     ${filters.group ? html`<input type="hidden" name="group" value=${filters.group} />` : ""}
     <select name="status" aria-label="주문 상태">
-      <option value="">${filters.group ? tAdmin("묶음 전체") : tAdmin("전체 상태")}</option>
+      <option value="">${tAdmin("전체 상태")}</option>
       ${filters.group
         ? statusOptions.map((value) => html`<option value="${value}"${filters.status === value ? html` selected` : ""}>${tAdmin(orderStatusLabels[value])}</option>`)
         : bookingOrders
@@ -443,8 +451,8 @@ export function shopPage(
         </table>
       </div>`
     : html`<div class="empty admin-empty">
-        <strong>${filters.passList ? tAdmin(narrowedCatalog ? '조건에 맞는 수강권이 없습니다.' : '등록된 수강권이 없습니다.') : narrowedCatalog || filters.catalogType ? tAdmin('조건에 맞는 상품이 없습니다.') : tAdmin('등록된 상품이 없습니다.')}</strong>
-        ${narrowedCatalog || filters.catalogType ? html`<p>필터를 초기화하거나 다른 조건으로 검색하세요.</p>` : ''}
+        <strong>${filters.passList ? tAdmin(narrowedList ? '조건에 맞는 수강권이 없습니다.' : '등록된 수강권이 없습니다.') : narrowedList ? tAdmin(courseList ? '조건에 맞는 강의가 없습니다.' : '조건에 맞는 상품이 없습니다.') : tAdmin(courseList ? '등록된 강의가 없습니다.' : '등록된 상품이 없습니다.')}</strong>
+        ${narrowedList ? html`<p>필터를 초기화하거나 다른 조건으로 검색하세요.</p>` : html`<p>${tAdmin(filters.passList ? '수강권을 등록하면 가격과 판매 상태를 이곳에서 관리할 수 있습니다.' : courseList ? '강의를 등록하면 차시와 수강생을 이곳에서 관리할 수 있습니다.' : '상품을 등록하면 가격, 판매 상태와 재고를 이곳에서 관리할 수 있습니다.')}</p>${emptyCreateAction}`}
       </div>`;
   const orderBulk = html`<form
     class="admin-bulk-bar"
@@ -491,9 +499,14 @@ export function shopPage(
           })}</tbody>
         </table>
       </div>`
-    : html`<div class="empty admin-empty">
+    : filters.search || filters.from || filters.to
+      ? html`<div class="empty admin-empty">
         <strong>검색 조건에 맞는 주문이 없습니다.</strong>
         <p>조건을 초기화하거나 다른 기간을 선택해 주세요.</p>
+      </div>`
+      : html`<div class="empty admin-empty">
+        <strong>${hasOrderFilters ? tAdmin('이 상태의 주문이 없습니다.') : tAdmin('아직 들어온 주문이 없습니다.')}</strong>
+        <p>${hasOrderFilters ? tAdmin('다른 상태 탭을 선택하거나 전체 주문에서 확인해 주세요.') : tAdmin('고객이 결제하거나 주문을 직접 추가하면 이곳에 표시됩니다.')}</p>
       </div>`;
   return adminLayout(
     selected === "orders" ? orderTitle : listTitle,
@@ -567,6 +580,7 @@ export function productEditorPage(
       <div class="admin-editor-heading-actions">
         <a class="button ghost" href=${catalogHref}>목록으로</a>
         ${adminViewOnSiteLink(item?.status === 'active' && !bookable && !vod ? '/shop/' + encodeURIComponent(item.slug) : null)}
+        <button class="button admin-editor-mobile-save" type="submit" form=${formId} data-product-submit>${editing ? tAdmin('변경사항 저장') : tAdmin('상품 등록')}</button>
       </div>
     </div>
     <section class="panel editor-panel">
@@ -588,13 +602,16 @@ export function productEditorPage(
               <div class="field-grid">
                 <div class="field"><label for="product-compare-price">정상가</label><input id="product-compare-price" name="compare_at_price" type="number" min="0" max="1000000000" value="${item?.compare_at_price ?? ''}" placeholder="판매가보다 큰 경우 표시"/></div>
               </div>
-              <div class="field">
+              ${categories.length ? html`<div class="field">
                 <label for="product-categories">카테고리</label>
                 <select id="product-categories" name="category_ids" multiple size=${String(Math.min(6, Math.max(3, categories.length)))}>
                   ${categories.map(category => html`<option value="${category.id}"${selectedCategoryIds.includes(category.id) ? html` selected` : ''}>${category.name}</option>`)}
                 </select>
                 <small>여러 개를 선택할 수 있습니다. <a href=${productCategoriesHref(kind)}>카테고리 관리</a></small>
-              </div>
+              </div>` : html`<div class="field">
+                <label>카테고리</label>
+                <small>등록된 카테고리가 없습니다. <a href=${productCategoriesHref(kind)}>카테고리 추가</a></small>
+              </div>`}
             </section>
             <section class="panel">
               <div class="panel-heading"><h3>검색 노출</h3></div>
@@ -1055,17 +1072,10 @@ function orderDetailPage(
   );
 }
 
-function categoriesPage(items: CategoryRow[], kind: typeof adminProductKinds[number] | undefined, canManage = false) {
+function categoriesPage(items: CategoryRow[], kind: typeof adminProductKinds[number] | undefined, canManage = false, drawerOpen = false) {
   const title = kind ? tAdmin(kind.label) + ' ' + tAdmin('카테고리') : tAdmin('상품 카테고리');
-  return adminLayout(
-    title,
-    html`${adminListHeading(
-        title,
-        tAdmin("상품을 분류하고 공개 여부와 정렬 순서를 관리합니다."),
-        items.length,
-      )}
-      ${canManage ? html`<section class="panel editor-panel">
-        <form data-shop-category>
+  const listHref = kind ? productCategoriesHref(kind.key) : "/admin/shop/categories";
+  const create = canManage ? adminCreateDrawer({ id: "category-create", label: tAdmin("카테고리 추가"), href: adminCreateDrawerHref(listHref), open: drawerOpen, body: html`<form data-shop-category>
           ${kind ? html`<input type="hidden" name="catalogType" value="${kind.key}" />` : ''}
           <div class="field-grid">
             <div class="field">
@@ -1093,10 +1103,16 @@ function categoriesPage(items: CategoryRow[], kind: typeof adminProductKinds[num
             <label for="category-description">설명</label
             ><textarea id="category-description" name="description" maxlength="1000"></textarea>
           </div>
-          <button class="button" type="submit">카테고리 추가</button>
-          <div class="form-message" data-form-message></div>
-        </form>
-      </section>` : ''}
+          ${adminDrawerActions(tAdmin("카테고리 추가"))}
+        </form>` }) : null;
+  return adminLayout(
+    title,
+    html`${adminListHeading(
+        title,
+        tAdmin("상품을 분류하고 공개 여부와 정렬 순서를 관리합니다."),
+        items.length,
+        create?.trigger,
+      )}
       <section class="panel admin-list-panel">
         ${items.length
           ? html`<div class="admin-table-wrap">
@@ -1132,9 +1148,11 @@ function categoriesPage(items: CategoryRow[], kind: typeof adminProductKinds[num
               <p>
                 필요할 때 직접 추가하세요. 기본 카테고리는 생성하지 않습니다.
               </p>
+              ${create?.emptyAction ?? ''}
             </div>`}
-      </section>`,
-    kind ? productCategoriesHref(kind.key) : "/admin/shop/categories",
+      </section>
+      ${create?.drawer ?? ''}`,
+    listHref,
   );
 }
 
@@ -1163,7 +1181,7 @@ function refundsPage(
         <nav class="filter-chips">
           <a class="${`filter-chip ${!filter ? "active" : ""}`}" href="/admin/shop/refunds">전체</a
           ><a class="${`filter-chip ${filter === "requested" ? "active" : ""}`}" href="/admin/shop/refunds?status=requested">환불 대기</a
-          ><a class="${`filter-chip ${filter === "completed" ? "active" : ""}`}" href="/admin/shop/refunds?status=completed">환불 완료</a
+          ><a class="${`filter-chip ${filter === "completed" ? "active" : ""}`}" href="/admin/shop/refunds?status=completed">환불 완료</a>
         </nav>
         ${items.length
           ? html`<div class="admin-table-wrap">
@@ -1662,7 +1680,7 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
       LEFT JOIN products p ON p.id=a.product_id AND (?='' OR p.catalog_type=?)
       WHERE (?='' OR c.catalog_type IS NULL OR c.catalog_type=?) GROUP BY c.id ORDER BY c.sort_order,c.name`)
       .bind(type,type,type,type).all<CategoryRow>();
-    return c.html(withAdminLocale(c.get('adminLocale'), () => categoriesPage(results, kind, hasPermission(c.get('adminActor').role, 'shop.manage'))));
+    return c.html(withAdminLocale(c.get('adminLocale'), () => categoriesPage(results, kind, hasPermission(c.get('adminActor').role, 'shop.manage'), c.req.query('drawer') === 'add')));
   });
   app.get("/admin/shop/refunds", async (c) => {
     const denied = await requireModulePage(c, "shop");

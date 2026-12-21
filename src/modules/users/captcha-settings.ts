@@ -1,3 +1,6 @@
+export const adminCaptchaChallengePath = '/altcha/challenge';
+export const memberCaptchaChallengePath = '/account/altcha/challenge';
+
 export const accountCaptchaModes = {
   onload: '입력 중 백그라운드 검증',
   onsubmit: '제출할 때 검증',

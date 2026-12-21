@@ -180,7 +180,9 @@ test('관리자 ALTCHA 설정이 회원 로그인·회원가입과 챌린지 생
       assert.doesNotMatch(await (await request(path)).text(), /altcha-widget/);
     }
     const adminPage = await request('/admin/login');
-    assert.match(await adminPage.text(), /<altcha-widget[^>]*scope=admin_login/);
+    const adminMarkup = await adminPage.text();
+    const adminChallenge = adminMarkup.match(/<altcha-widget challenge="([^"]+)"/)?.[1].replaceAll('&amp;', '&');
+    assert.equal(adminChallenge, '/altcha/challenge?scope=admin_login&v=2');
     assert.match(adminPage.headers.get('Content-Security-Policy') || '', /worker-src 'self' blob:/);
     const nativeLogin = (altcha = '') => request('/admin/login', {
       method: 'POST', headers: { Origin: headers.Origin },
@@ -209,7 +211,7 @@ test('관리자 ALTCHA 설정이 회원 로그인·회원가입과 챌린지 생
     assert.equal(blockedOrder.status, 400);
     assert.match(await blockedOrder.text(), /자동 주문 방지 확인을 완료해 주세요/);
     assert.doesNotMatch(await (await checkout(orderProof)).text(), /자동 주문 방지 확인을 완료해 주세요/);
-    const adminProof = await solveAccountChallenge(env, 2_500, '/altcha/challenge?scope=admin_login');
+    const adminProof = await solveAccountChallenge(env, 2_500, adminChallenge);
     const signedIn = await nativeLogin(adminProof);
     assert.equal(signedIn.status, 303);
     assert.equal(signedIn.headers.get('Location'), '/admin/boards');
