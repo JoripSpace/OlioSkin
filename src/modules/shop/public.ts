@@ -267,7 +267,7 @@ function cartPage(items: CartRow[], settings: ShopSettings, paymentMethods: Chec
     "장바구니",
     html`<section class="cart-page">
       <header class="cart-page-heading">
-        <div><p class="eyebrow">수강 신청 및 주문</p><h1>장바구니</h1><p>주문 내용을 확인하고 결제 정보를 입력해 주세요.</p></div>
+        <div><p class="eyebrow">주문</p><h1>장바구니</h1><p>주문 내용을 확인하고 결제 정보를 입력해 주세요.</p></div>
         ${items.length ? html`<form method="post" action="/cart/clear"><button class="button ghost small" type="submit">장바구니 비우기</button></form>` : ''}
       </header>
       ${message ? html`<p class="form-alert error">${message}</p>` : ''}
@@ -299,7 +299,7 @@ function cartPage(items: CartRow[], settings: ShopSettings, paymentMethods: Chec
             <button class="button cart-submit" type="submit"${paymentMethods.length ? '' : ' disabled'}>${won(totals.total)} 주문 요청하기</button>
             <p class="cart-stock-note">주문 후 설정된 결제 기한 동안 재고가 예약됩니다.</p>
           </form>
-        </div>` : html`<section class="panel cart-empty"><span class="cart-empty-icon" aria-hidden="true">🛒</span><h2>장바구니가 비어 있습니다</h2><p>관심 있는 강의를 담고 수강 신청을 이어가세요.</p><a class="button" href="/shop">강의 둘러보기</a></section>`}
+        </div>` : html`<section class="panel cart-empty"><span class="cart-empty-icon" aria-hidden="true">🛒</span><h2>장바구니가 비어 있습니다</h2><p>마음에 드는 상품을 담아 주문해 보세요.</p><a class="button" href="/shop">상품 둘러보기</a></section>`}
     </section>`,
   );
 }
