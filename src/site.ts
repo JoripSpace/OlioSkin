@@ -28,15 +28,6 @@ export function renderAdminPage<T>(enabledIds: ReadonlySet<string>, render: () =
   }
 }
 
-const nav = [
-  ['/', '홈'],
-  ['/cases', '상담사례'],
-  ['/services', '업무분야'],
-  ['/inquiry', '상담 문의'],
-  ['/faq', '자주 묻는 질문'],
-  ['/activities', '대외활동'],
-  ['/office', '사무소소개'],
-] as const;
 
 export const categoryLabels: Record<string, string> = {
   'capital-gains': '양도소득세',
@@ -105,10 +96,8 @@ function adminTime(value: unknown) {
     : html`<span class="admin-date-muted">${info.label}</span>`;
 }
 
-function brand() {
-  return html`<span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span><strong>세무사 이재홍 사무소</strong><small>양도·상속과 사업자 세무 상담</small></span>`;
-}
+// 회원·상품·게시판 등 공용 화면은 cms.config의 사이트 이름만 표시한다.
+const publicSiteName = siteConfig.name.replace(/\s*·\s*JoripCMS$/, '');
 
 const ADMIN_ICON_DATA_URL = 'data:image/png;base64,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';
 
@@ -269,15 +258,13 @@ function adminNavigationMarkup(
 }
 
 export function layout(title: string, body: ReturnType<typeof html>, options: PageOptions = {}) {
-  const description =
-    options.description ?? '집을 팔거나 상속을 준비할 때 필요한 세금 상담과 사업자 기장을 안내합니다.';
   return html`<!doctype html>
     <html lang="ko">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width,initial-scale=1" />
-        <title>${title} | 세무사 이재홍 사무소</title>
-        <meta name="description" content="${description}" />
+        <title>${title} | ${publicSiteName}</title>
+        <meta name="description" content="${options.description ?? `${publicSiteName} ${title}`}" />
         <link rel="stylesheet" href="/assets/site.css?v=20260930-5" />
         <script src="/assets/site.js?v=20260924-3" defer></script>
       </head>
@@ -285,41 +272,18 @@ export function layout(title: string, body: ReturnType<typeof html>, options: Pa
         <a class="skip" href="#main">본문 바로가기</a>
         <header class="header">
           <div class="container header-row">
-            <a class="brand" href="/" aria-label="세무사 이재홍 사무소 홈">${brand()}</a>
-            <button class="menu-button" type="button" data-menu aria-label="메뉴 열기" aria-expanded="false">☰</button>
-            <nav class="nav" aria-label="주요 메뉴" data-nav>
-              ${nav.map(([href, label]) => html`<a href=${href} aria-current=${options.active === href ? 'page' : undefined}>${label}</a>`)}
-            </nav>
-            <a class="header-cta" href="/inquiry">온라인 상담</a>
+            <a class="brand" href="/" aria-label="${publicSiteName} 홈"><strong>${publicSiteName}</strong></a>
           </div>
         </header>
         <main id="main">${body}</main>
         <footer class="footer">
           <div class="container footer-grid">
-            <div>
-              <a class="brand" href="/">${brand()}</a>
-              <p>서울시 성동구 광나루로 303-1 1층 · 성동세무서 옆 건물</p><p data-contact-details hidden></p>
-            </div>
+            <div><a class="brand" href="/"><strong>${publicSiteName}</strong></a></div>
             <div class="footer-links">
-              <div class="footer-menu"><a href="/notices">사무소 소식</a><a href="/terms">이용약관</a><a href="/privacy">개인정보처리방침</a></div>
               <a class="footer-credit" href="https://joripspace.com/" target="_blank" rel="noopener">Powered by JoripSpace</a>
             </div>
           </div>
         </footer>
-        <!-- 모바일 하단 상담 바 임시 비활성화
-        <nav class="mobile-actions" aria-label="빠른 상담">
-          ${options.phone
-            ? html`<a href=${`tel:${options.phone}`}><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.5 8 7.3 6.6 8.7a9.6 9.6 0 0 0 4.7 4.7l1.4-1.4 3.8 1.8-.6 2.6c-.2.6-.7 1-1.3 1C8.3 17.1 2.9 11.7 3.1 5.4c0-.6.4-1.1 1-1.3z"/></svg><span>전화 상담</span></a>`
-            : html`<a class="disabled" aria-disabled="true" data-phone-action><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.5 8 7.3 6.6 8.7a9.6 9.6 0 0 0 4.7 4.7l1.4-1.4 3.8 1.8-.6 2.6c-.2.6-.7 1-1.3 1C8.3 17.1 2.9 11.7 3.1 5.4c0-.6.4-1.1 1-1.3z"/></svg><span>전화 준비중</span></a>`}
-          ${options.kakaoUrl
-            ? html`<a href=${options.kakaoUrl} rel="noopener"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.8c-3.9 0-7 2.4-7 5.4 0 1.9 1.2 3.5 3.1 4.5l-.6 2.6 3-1.8c.5.1 1 .1 1.5.1 3.9 0 7-2.4 7-5.4s-3.1-5.4-7-5.4z"/></svg><span>카카오톡</span></a>`
-            : html`<a class="disabled" aria-disabled="true" data-kakao-action><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.8c-3.9 0-7 2.4-7 5.4 0 1.9 1.2 3.5 3.1 4.5l-.6 2.6 3-1.8c.5.1 1 .1 1.5.1 3.9 0 7-2.4 7-5.4s-3.1-5.4-7-5.4z"/></svg><span>카카오 준비중</span></a>`}
-          <a href="/inquiry"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16h12"/><path d="m12.8 3.7 2.5 2.5-7.6 7.6-3.2.7.7-3.2z"/></svg><span>온라인 문의</span></a>
-        </nav>
-        -->
-        ${options.active !== '/inquiry'
-          ? html`<a class="inquiry-fab" href="mailto:princetax@naver.com" aria-label="온라인 문의"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12.8 3.7 2.5 2.5-7.6 7.6-3.2.7.7-3.2z"/><path d="m11.4 5.1 2.5 2.5"/><path d="M4 16h12"/></svg><span>온라인 문의</span></a>`
-          : ''}
       </body>
     </html>`;
 }
