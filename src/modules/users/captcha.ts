@@ -77,7 +77,7 @@ export async function verifyAccountCaptcha(c: Context<AppEnv>, captcha: NonNulla
 
 export function accountCaptchaWidget(settings: Record<string, string>, scope: CaptchaScope, language = 'ko') {
   if (!captchaEnabled(settings, scope)) return html``;
-  const { mode } = accountCaptchaSettings(settings);
+  const mode = scope === 'admin_login' || scope === 'member_login' ? 'off' : accountCaptchaSettings(settings).mode;
   // Keep authentication on the original host even when browsers cached an older redirect.
   const challengeUrl = scope === 'admin_login' || scope === 'order'
     ? adminCaptchaChallengePath + '?scope=' + scope + '&v=2'

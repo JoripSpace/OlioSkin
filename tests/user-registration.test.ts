@@ -91,7 +91,7 @@ test('ALTCHA proof 없이 가입할 수 없고 유효한 proof는 1회만 허용
     assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM user_consents WHERE user_id=?').get(user!.id)!.count, 2);
 
     const loginPage = await worker.fetch(new Request('https://example.test/account/login'), env, context);
-    assert.match(await loginPage.text(), /<altcha-widget[^>]*auto="onload"/);
+    assert.match(await loginPage.text(), /<altcha-widget[^>]*auto="off"/);
     assert.match(loginPage.headers.get('Content-Security-Policy') || '', /worker-src 'self' blob:/);
     const loginWith = (altcha?: string) => worker.fetch(new Request('https://example.test/account/login', {
       method: 'POST',
@@ -164,7 +164,7 @@ test('관리자 ALTCHA 설정이 회원 로그인·회원가입과 챌린지 생
     assert.match(settingsHtml, /href=\/admin\/settings\/captcha aria-current=page/);
     for (const path of ['/account/login', '/account/register']) {
       const page = await request(path);
-      assert.match(await page.text(), /<altcha-widget[^>]*auto="onsubmit"/);
+      assert.match(await page.text(), path === '/account/login' ? /<altcha-widget[^>]*auto="off"/ : /<altcha-widget[^>]*auto="onsubmit"/);
     }
     const challenge = await request('/account/altcha/challenge');
     assert.equal(challenge.status, 200);
