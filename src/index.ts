@@ -10,6 +10,7 @@ import { CLIENT_JS } from './client.ts';
 import { registerCmsUpdates, CMS_UPDATE_JS } from './admin/cms-update.ts';
 import { localizedAdminClient } from './admin/client-locale.ts';
 import { ADMIN_CSS_HREF, ADMIN_JS_HREF } from './admin/asset-urls.ts';
+import { submissionTable, type Entry as FormInboxEntry } from './modules/forms/inbox.ts';
 import { registerCmsDeliveryApi } from './cms/delivery.ts';
 import { internalCmsRequests } from './cms/internal-request.ts';
 import { QUILL_JS } from './vendor/quill.ts';
@@ -27,7 +28,6 @@ import {
   adminLandingPath,
   adminFavicon,
   adminAuditPage,
-  adminInquiriesPage,
   adminInquirySettingsPage,
   adminInquiryDetailPage,
   adminNotFoundPage,
@@ -35,6 +35,7 @@ import {
   adminOnboardingPage,
   adminMediaPage,
   adminModulesPage,
+  displayOrderRows,
   adminSetupPage,
   adminSettingsPage,
   categoryLabels,
@@ -84,10 +85,11 @@ import {
 import { auditFor, auditStatement } from './admin/audit.ts';
 import { adminAuthHref, adminReturnTo, redirectToAdminAuth, requireApiPermission, requireEnabledModule, requireModulePage, requirePagePermission } from './admin/access.ts';
 import { hasPermission, isSuperAdmin, permissionForModule, type AdminPermission, type AdminRole } from './admin/permissions.ts';
-import { adminLandingPages, adminLandingSettingKey, adminNavigation, adminSettingsSections, buildInquiryNavCounts, buildShopNavCounts, formatAdminNavCount, readEnabledModuleIds, validateModuleConfiguration, fixedAdminModules, retainedAdminModules, moduleConfigurationMessage, normalizeModuleIds, parseProductMenuTypes, parseStoredProductMenuTypes, productMenuSettingKey, readProductMenuTypes } from './admin/modules.ts';
+import { adminLandingPages, adminLandingSettingKey, adminNavigation, adminSettingsSections, buildInquiryNavCounts, buildShopNavCounts, formatAdminNavCount, readEnabledModuleIds, validateModuleConfiguration, fixedAdminModules, retainedAdminModules, moduleConfigurationMessage, normalizeModuleIds, parseProductMenuTypes, parseStoredProductMenuTypes, productMenuSettingKey } from './admin/modules.ts';
 import { mediaPolicyKeys, mediaPolicyFromSettings, mediaPolicyOptions, mediaStorageKeysFromHtml, mediaTypeAllowed, syncMediaUsage, syncMediaUsageList } from './admin/media.ts';
 import { ApiError } from './lib/errors.ts';
 import { sanitizeRichText } from './modules/posts/rich-text.ts';
+import { displayOrderKeys, readDisplayOrder, updatedDisplayOrder } from './admin/display-order.ts';
 import { outboxStatement } from './platform/outbox.ts';
 import {
   inquiryEmailReady,
@@ -144,7 +146,7 @@ import {
 import { boardReadAccess } from './modules/posts/access.ts';
 import { STYLES } from './styles.ts';
 import { ADMIN_STYLES } from './admin/assets.ts';
-import type { ActivityRow, AppEnv, AuditLogRow, InquiryListRow, InquiryRow, InquiryStatus, MediaAssetRow } from './types.ts';
+import type { ActivityRow, AppEnv, AuditLogRow, InquiryRow, InquiryStatus, MediaAssetRow } from './types.ts';
 
 import { registerFrontend } from '../frontend/routes.ts';
 const app = new Hono<AppEnv>();
@@ -172,6 +174,7 @@ function moduleForPath(path: string): string | undefined {
   const content = path.match(/^\/(?:api\/)?admin\/content\/(post|faq|case)(?:\/|$)/)?.[1];
   if (content) return { post:'posts',faq:'faqs',case:'cases' }[content];
   const section = path.match(/^\/(?:api\/)?admin\/(media|inquiries|cases|faqs|settings|modules)(?:\/|$)/)?.[1];
+  if (section === 'inquiries') return 'forms';
   return section || (path === '/admin/activity' ? 'audit' : undefined);
 }
 
@@ -238,13 +241,13 @@ app.use('*', async (c, next) => {
         (SELECT COUNT(*) FROM refunds WHERE status='completed') AS refund_completed,
         (SELECT COUNT(*) FROM products WHERE status='active' AND catalog_type='physical' AND stock_quantity-reserved_quantity<=low_stock_threshold) AS low_stock`).first<Record<string, number>>().then(buildShopNavCounts).catch(() => buildShopNavCounts(null))
     : Promise.resolve({} as Record<string, number>);
-  const inquiryNavCountsPromise = path.startsWith('/admin') && shellActor && enabledModules.has('inquiries')
+  const inquiryNavCountsPromise = path.startsWith('/admin') && shellActor && enabledModules.has('forms')
     ? c.env.DB.prepare(`SELECT COUNT(*) AS all_inquiries,
         COALESCE(SUM(status='received'),0) AS received,
         COALESCE(SUM(status='reviewing'),0) AS reviewing,
         COALESCE(SUM(status='replied'),0) AS replied,
         COALESCE(SUM(status='closed'),0) AS closed
-        FROM inquiries`).first<Record<string, number>>().then(buildInquiryNavCounts).catch(() => buildInquiryNavCounts(null))
+        FROM form_inbox`).first<Record<string, number>>().then(buildInquiryNavCounts).catch(() => buildInquiryNavCounts(null))
     : Promise.resolve({} as Record<string, number>);
   await next();
   if (blockedPublicGet) {
@@ -291,16 +294,18 @@ app.use('*', async (c, next) => {
       if (id === 'modules' && actor && !isSuperAdmin(actor.role)) return false;
       return !actor || !permission || hasPermission(actor.role, permission);
     }));
-    const [shopCounts, inquiryCounts, productMenuTypes] = await Promise.all([
+    const [shopCounts, inquiryCounts, navSettings] = await Promise.all([
       shopNavCountsPromise,
       inquiryNavCountsPromise,
-      usesUnifiedNavigation && visibleModules.has('shop') ? readProductMenuTypes(c.env.DB) : undefined,
+      usesUnifiedNavigation ? settings(c.env.DB, [productMenuSettingKey, displayOrderKeys.menu]) : undefined,
     ]);
     const shopNavCounts: Record<string, number> = { ...shopCounts, ...inquiryCounts };
     let rewrittenBody = htmlBody
       .replace(/<!-- admin-navigation:start -->[\s\S]*?<!-- admin-navigation:end -->/, () => withAdminLocale(c.get('adminLocale'), () => String(renderAdminNavigation(c.req.url, visibleModules, {
         boards,
-        productMenuTypes,
+        productMenuTypes: parseStoredProductMenuTypes(navSettings?.[productMenuSettingKey]),
+        menuOrder: readDisplayOrder(navSettings?.[displayOrderKeys.menu]),
+        manageForms: Boolean(actor && hasPermission(actor.role, 'inquiries.manage')),
         manageShop: Boolean(actor && hasPermission(actor.role, 'shop.manage')),
         manageCourses: Boolean(actor && hasPermission(actor.role, 'lms.manage')),
         addOrder: Boolean(actor && hasPermission(actor.role, 'payments.manage')),
@@ -309,6 +314,7 @@ app.use('*', async (c, next) => {
       .replace('</head>', `${hiddenSelectors ? `<style nonce="${adminStyleNonce}" data-admin-module-visibility>${hiddenSelectors}{display:none!important}</style>` : ''}${String(adminFavicon())}</head>`)
       .replace('<body class="admin-body"', `<body class="admin-body"${enabledAttribute}`);
     rewrittenBody = rewrittenBody.replace(/<!-- shop-nav-count:([a-z_]+) -->/g, (_token, key: string) => {
+      if (key === 'inquiry_actionable' && !shopNavCounts[key]) return '';
       return formatAdminNavCount(shopNavCounts[key]);
     });
     const locale = c.get('adminLocale');
@@ -1178,13 +1184,12 @@ app.get('/admin/dashboard', async (c) => {
   const denied = await requireAdminPage(c, 'dashboard.read');
   if (denied) return denied;
   const since = Date.now() - 24 * 60 * 60_000;
-  const moduleIds = c.get('enabledModuleIds');
+  const moduleIds = new Set(c.get('enabledModuleIds'));
+  const actor = c.get('adminActor');
+  if (!hasPermission(actor.role,'inquiries.read')) moduleIds.delete('forms');
   const [countResult, recentResult, newUsers, newPosts, newOrders, contentResult] = await Promise.all([
-    c.env.DB.prepare('SELECT status,COUNT(*) count FROM inquiries GROUP BY status').all<{ status: string; count: number }>(),
-    c.env.DB.prepare(
-      `SELECT id,public_code,category,subject,status,created_at
-       FROM inquiries ORDER BY created_at DESC LIMIT 8`,
-    ).all<InquiryListRow>(),
+    moduleIds.has('forms') ? c.env.DB.prepare('SELECT status,COUNT(*) count FROM form_inbox GROUP BY status').all<{ status: string; count: number }>() : {results:[]},
+    moduleIds.has('forms') ? c.env.DB.prepare('SELECT * FROM form_inbox ORDER BY created_at DESC,id DESC,source LIMIT 8').all<FormInboxEntry>() : {results:[]},
     c.env.DB.prepare('SELECT COUNT(*) count FROM users WHERE created_at>=?').bind(since).first<{ count: number }>(),
     c.env.DB.prepare('SELECT COUNT(*) count FROM posts WHERE created_at>=? AND deleted_at IS NULL').bind(since).first<{ count: number }>(),
     moduleIds.has('shop')
@@ -1226,29 +1231,9 @@ app.get('/admin/dashboard', async (c) => {
     counts.shopLowStock = Number(shop?.shop_low_stock || 0);
   }
   const dashboardBoards = moduleIds.has('posts') && hasPermission(c.get('adminActor').role,'content.read') ? await listBoards(c.env.DB) : [];
-  return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminDashboardPage(counts, recentResult.results, contentCounts, moduleIds, dashboardBoards))));
+  return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminDashboardPage(counts, submissionTable(recentResult.results,hasPermission(actor.role,'inquiries.manage')), contentCounts, moduleIds, dashboardBoards))));
 });
-app.get('/admin/inquiries', async (c) => {
-  const denied = await requireAdminPage(c, 'inquiries.read');
-  if (denied) return denied;
-  const status = c.req.query('status') || '';
-  const search = (c.req.query('q') || '').trim().slice(0, 100);
-  const page = Math.max(1, Math.min(1000, Number.parseInt(c.req.query('page') || '1', 10) || 1));
-  const pageSize = 20;
-  const clauses: string[] = [];
-  const values: string[] = [];
-  if (status && statuses.has(status)) { clauses.push('status=?'); values.push(status); }
-  if (search) { clauses.push('(instr(subject,?)>0 OR instr(public_code,?)>0)'); values.push(search, search.toUpperCase()); }
-  const where = clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '';
-  const [totalRow, result] = await Promise.all([
-    c.env.DB.prepare(`SELECT COUNT(*) count FROM inquiries${where}`).bind(...values).first<{ count: number }>(),
-    c.env.DB.prepare(
-      `SELECT id,public_code,category,subject,status,created_at FROM inquiries${where}
-       ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-    ).bind(...values, pageSize, (page - 1) * pageSize).all<InquiryListRow>(),
-  ]);
-  return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminInquiriesPage(result.results, status, search, { page, pageSize, canManageStatus: hasPermission(c.get('adminActor').role, 'inquiries.manage'), total: Number(totalRow?.count || 0) }))));
-});
+app.get('/admin/inquiries', c => c.redirect('/admin/forms/submissions' + new URL(c.req.url).search));
 app.get('/admin/inquiries/settings', async (c) => {
   const denied = await requireAdminPage(c, 'settings.read');
   if (denied) return denied;
@@ -1281,7 +1266,12 @@ app.get('/admin/inquiries/:id', async (c) => {
       'SELECT previous_status,next_status,actor_id,created_at FROM inquiry_status_history WHERE inquiry_id=? ORDER BY created_at DESC,id DESC',
     ).bind(item.id).all<{ previous_status: InquiryStatus; next_status: InquiryStatus; actor_id: string; created_at: number }>(),
   ]);
-  return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminInquiryDetailPage(item, contact, replyResult.results, historyResult.results))));
+  const modules = c.get('enabledModuleIds');
+  const role = c.get('adminActor').role;
+  const showCases = modules.has('cases') && hasPermission(role, 'content.read');
+  const canDraft = showCases && hasPermission(role, 'content.manage') && hasPermission(role, 'inquiries.manage');
+  return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(modules, () =>
+    adminInquiryDetailPage(item, contact, replyResult.results, historyResult.results, { showCases, canDraft }))));
 });
 app.get('/admin/boards', async (c) => {
   const drawer = c.req.query('drawer') || '';
@@ -1624,8 +1614,11 @@ app.get('/admin/modules', async (c) => {
   const denied = await requireAdminPage(c, 'modules.read');
   if (denied) return denied;
   if (!isSuperAdmin(c.get('adminActor').role)) return c.text('최고 관리자만 기능 구성을 변경할 수 있습니다.', 403);
-  const productMenuTypes = await readProductMenuTypes(c.env.DB);
-  return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminModulesPage(c.get('enabledModuleIds'), productMenuTypes))));
+  const tab = c.req.query('order');
+  const scope = tab === 'menu' || tab === 'features' ? tab : undefined;
+  const stored = await settings(c.env.DB, [productMenuSettingKey, ...Object.values(displayOrderKeys)]);
+  const productMenuTypes = parseStoredProductMenuTypes(stored[productMenuSettingKey]);
+  return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminModulesPage(c.get('enabledModuleIds'), productMenuTypes, scope, stored))));
 });
 registerUserAdminPages(app);
 registerShopOperationsPages(app);
@@ -2501,6 +2494,26 @@ app.post('/api/admin/boards/:slug/posts/:id/attachments', async (c) => {
     throw error;
   }
   return c.json({ ok: true, id, key, url: `/media/attachments/${id}`, originalName, mimeType, fileSize: bytes.length }, 201);
+});
+app.post('/api/admin/modules/order/:scope', async (c) => {
+  if (!isSuperAdmin(c.get('adminActor').role)) return c.json({ error: 'permission_denied' }, 403);
+  const scope = c.req.param('scope');
+  if (scope !== 'menu' && scope !== 'features') return c.json({ error: 'invalid_scope' }, 400);
+  const key = displayOrderKeys[scope];
+  const data = await jsonBody(c);
+  const stored = await settings(c.env.DB, [productMenuSettingKey, ...Object.values(displayOrderKeys)]);
+  const order = readDisplayOrder(stored[key]);
+  const menuOrder = readDisplayOrder(stored[displayOrderKeys.menu]);
+  const productTypes = parseStoredProductMenuTypes(stored[productMenuSettingKey]);
+  const rowsFor = (ids: string[]) => displayOrderRows(scope, c.get('enabledModuleIds'), productTypes, ids, menuOrder);
+  const next = updatedDisplayOrder(rowsFor(order), order, data.previousIds, data.ids, data.reset === true ? rowsFor([]) : undefined);
+  if (!next) return c.json({ error: 'invalid_order', message: '목록을 새로고침한 뒤 순서를 다시 확인해 주세요.' }, 409);
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO site_settings(setting_key,setting_value,updated_at) VALUES(?,?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=excluded.updated_at')
+      .bind(key, JSON.stringify(next), Date.now()),
+    auditFor(c, 'modules.reorder', 'settings', key, { order: next }),
+  ]);
+  return c.json({ ok: true });
 });
 app.post('/api/admin/modules', async (c) => {
   const actor = c.get('adminActor');

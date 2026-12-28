@@ -141,10 +141,10 @@ test('one catalog includes VOD, free courses and physical goods without duplicat
     const picker = await get('/admin/shop/products/new');
     assert.equal(picker.headers.get('location'), '/admin/shop');
     for (const type of ['physical','digital','service']) {
-      assert.ok(allHtml.includes('id=admin-subnav-shop-' + type));
+      assert.ok(allHtml.includes('id=admin-subnav-product-' + type));
     }
     assert.doesNotMatch(allHtml, /id=admin-subnav-shop-vod/);
-    assert.ok(allHtml.indexOf('id=admin-subnav-shop-physical') < allHtml.indexOf('id=admin-subnav-shop-orders'));
+    assert.ok(allHtml.indexOf('id=admin-subnav-product-physical') > allHtml.indexOf('id=admin-subnav-shop-orders'));
     assert.ok((await (await get('/admin/lms/learning')).text()).includes('수강생 관리'));
     assert.equal((await get('/admin/lms/enrollments')).headers.get('location'), '/admin/lms/learning');
     const newVod=await get('/admin/shop/products/new?type=vod');assert.equal(newVod.headers.get('location'),'/admin/lms/courses/new?from=shop');
@@ -254,16 +254,16 @@ test('one catalog includes VOD, free courses and physical goods without duplicat
     const visibleModules = ['media', 'shop', 'users', 'lms'];
     assert.equal((await post('/api/admin/modules', { modules: visibleModules, productMenuTypes: ['digital'] })).status, 200);
     const scopedMenus = await (await get('/admin/shop')).text();
-    assert.match(scopedMenus, /id=admin-subnav-shop-digital/);
-    assert.doesNotMatch(scopedMenus, /id=admin-subnav-shop-(physical|service)/);
-    assert.match(scopedMenus, /id=admin-subnav-lms-operations/);
+    assert.match(scopedMenus, /id=admin-subnav-product-digital/);
+    assert.doesNotMatch(scopedMenus, /id=admin-subnav-product-(physical|service)/);
+    assert.match(scopedMenus, /id=admin-subnav-product-vod/);
     const preferences = await (await get('/admin/modules')).text();
     const configurationForm = preferences.match(/<form data-admin-modules>([\s\S]*?)<\/form>/)?.[1] ?? '';
     assert.equal((configurationForm.match(/class="module-grid"/g) ?? []).length, 1);
     const rows = [...configurationForm.matchAll(/<input[^>]*name="(?:modules|productMenuTypes)" value="([^"]+)"/g)].map(match => match[1]);
     const shop = rows.indexOf('shop');
     assert.ok(shop >= 0);
-    assert.deepEqual(rows.slice(shop, shop + 6), ['shop', 'physical', 'digital', 'service', 'booking', 'lms']);
+    assert.deepEqual(rows.slice(shop, shop + 6), ['shop', 'booking', 'physical', 'digital', 'service', 'lms']);
     for (const [label, description] of [
       ['배송 상품', '배송이 필요한 상품'],
       ['다운로드 상품', '구매 후 내려받는 파일'],
@@ -310,11 +310,11 @@ test('one catalog includes VOD, free courses and physical goods without duplicat
     assert.equal((await get('/admin/lms')).status, 404);
     assert.equal((await get('/admin/shop')).status, 200);
     const shopOnly = await (await get('/admin/shop')).text();
-    assert.match(shopOnly, /id=admin-subnav-shop-digital/);
-    assert.doesNotMatch(shopOnly, /id=admin-subnav-(lms-operations|shop-physical|shop-service)/);
+    assert.match(shopOnly, /id=admin-subnav-product-digital/);
+    assert.doesNotMatch(shopOnly, /id=admin-subnav-product-(vod|physical|service)/);
     assert.equal((await post('/api/admin/modules', { modules: ['media', 'shop', 'users'], productMenuTypes: [] })).status, 200);
     const noTypeMenus = await (await get('/admin/shop')).text();
-    assert.doesNotMatch(noTypeMenus, /id=admin-subnav-shop-(physical|digital|service)/);
+    assert.doesNotMatch(noTypeMenus, /id=admin-subnav-product-(physical|digital|service)/);
     assert.match(noTypeMenus, /id=admin-subnav-shop-orders/);
   }finally{close();}
 });

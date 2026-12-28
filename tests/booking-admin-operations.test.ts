@@ -100,7 +100,7 @@ test('booking list shows the booker, visit slot and searches by name or phone wi
     const date = visit(5);
     const created = await book(productA, date, 1, '11:00', 'booking-key-002001', env);
     const list = await (await admin('/admin/shop/orders?type=booking')).text();
-    assert.match(list, /홍길동<small>비회원<\/small>/);
+    assert.match(list, /홍길동<span class="order-guest">비회원<\/span>/);
     assert.doesNotMatch(list, /탈퇴 회원/);
     assert.ok(list.includes(`이용 일시 ${date} 11:00`));
     assert.match(list, /export\.csv\?[^"]*type=booking"/, 'export keeps the booking type');
@@ -110,8 +110,8 @@ test('booking list shows the booker, visit slot and searches by name or phone wi
       assert.ok((await (await admin('/admin/shop/orders?type=booking&q=' + encodeURIComponent(query))).text()).includes(String(created.body.number)), query);
     assert.ok(!(await (await admin('/admin/shop/orders?type=booking&q=' + encodeURIComponent('김철수'))).text()).includes(String(created.body.number)));
     const filtered = await (await admin('/admin/shop/orders?type=booking&group=cancel&q=x')).text();
-    assert.match(filtered, /href="\/admin\/shop\/orders\?group=cancel&amp;status=cancel_requested&amp;q=x&amp;type=booking"/, 'group tabs keep the type');
-    assert.match(filtered, /href="\/admin\/shop\/orders\?type=booking"/, 'reset keeps the type');
+    assert.match(filtered, /href="\/admin\/shop\/orders\?type=booking&amp;group=cancel&amp;status=cancel_requested&amp;q=x"/, 'group tabs keep the type');
+    assert.match(filtered, /href="\/admin\/shop\/orders\?type=booking&amp;group=cancel&amp;q=x"/, 'booking tab preserves current search');
     const csv = await (await admin('/admin/shop/orders/export.csv?type=booking&q=' + encodeURIComponent('홍길동'))).text();
     assert.ok(csv.includes(String(created.body.number)));
   } finally {
@@ -174,8 +174,13 @@ test('schedule counts and lists the same holding bookings and shows every slot o
     const [day] = await availability(env.DB, (await bookingProduct(env.DB, productA))!, date, date);
     assert.equal(day.slots.find(slot => slot.time === '11:00')!.booked, 1, 'partially refunded bookings keep their seat');
     const schedule = await (await admin('/admin/shop/bookings/schedule?date=' + date)).text();
-    assert.ok(schedule.includes(String(first.body.number)));
-    assert.ok(schedule.includes(String(second.body.number)), 'slots of the second product in the group are shown');
+    const links=[...schedule.matchAll(/href="([^"]+slotProduct=[^"]+)">주문 1건 보기/g)];
+    assert.equal(links.length,2);
+    for (const [index,order] of [first,second].entries()) {
+      assert.ok(!schedule.includes(String(order.body.number)));
+      const page=await (await admin(links[index][1].replaceAll('&amp;','&'))).text();
+      assert.ok(page.includes(String(order.body.number)));
+    }
     assert.match(schedule, /data-label="회차">15:00</);
   } finally {
     close();

@@ -104,7 +104,12 @@ if (boardOrderForm) {
   const cancel = one('[data-board-order-cancel]', boardOrderForm);
   const announcement = one('[data-board-order-announcement]', boardOrderForm);
   const rows = () => all('[data-board-order-id]', list);
-  const ids = () => rows().map(row => Number(row.dataset.boardOrderId));
+  const displayOrder = boardOrderForm.dataset.displayOrder;
+  const reset = one('[data-order-reset]', boardOrderForm);
+  const defaults = reset?.dataset.defaultOrder.split(' ') ?? [];
+  let resetting = false;
+  const rowId = row => displayOrder ? row.dataset.boardOrderId : Number(row.dataset.boardOrderId);
+  const ids = () => rows().map(rowId);
   let previousIds = ids();
   let selected = null;
   let dragged = null;
@@ -112,11 +117,13 @@ if (boardOrderForm) {
 
   function sync() {
     const ordered = rows();
-    const dirty = ordered.some((row, index) => Number(row.dataset.boardOrderId) !== previousIds[index]);
-    ordered.forEach((row, index) => {
+    const dirty = resetting || ordered.some((row, index) => rowId(row) !== previousIds[index]);
+    if (reset) reset.disabled = pending || resetting || (!dirty && reset.dataset.customOrder !== 'yes');
+    ordered.forEach((row, offset) => {
+      const index = displayOrder ? Array.from(row.parentElement.children).indexOf(row) : offset;
       one('[data-board-order-position]', row).textContent = index + 1;
       one('[data-board-order-move="up"]', row).disabled = pending || index === 0;
-      one('[data-board-order-move="down"]', row).disabled = pending || index === ordered.length - 1;
+      one('[data-board-order-move="down"]', row).disabled = pending || !row.nextElementSibling;
     });
     save.disabled = pending || !dirty;
     cancel.disabled = pending;
@@ -132,10 +139,11 @@ if (boardOrderForm) {
   }
 
   function moved(row, focusTarget) {
+    resetting = false;
     select(row);
     sync();
     (focusTarget?.isConnected && !focusTarget.disabled ? focusTarget : one('[data-board-order-handle]', row)).focus();
-    announcement.textContent = one('strong', row).textContent + ' 게시물 ' + (rows().indexOf(row) + 1) + '번째';
+    announcement.textContent = one('strong', row).textContent + ' ' + one('[data-board-order-position]', row).textContent + '번째';
   }
 
   function move(row, direction, focusTarget) {
@@ -180,8 +188,15 @@ if (boardOrderForm) {
     const bounds = row.getBoundingClientRect();
     return event.clientY < bounds.top + bounds.height / 2;
   };
+  const dropTarget = event => {
+    let row = event.target.closest('[data-board-order-id]');
+    while (dragged && row && row.parentElement !== dragged.parentElement) {
+      row = row.parentElement.closest('[data-board-order-id]');
+    }
+    return row;
+  };
   list.addEventListener('dragover', event => {
-    const row = event.target.closest('[data-board-order-id]');
+    const row = dropTarget(event);
     if (!dragged || !row || row === dragged) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
@@ -190,11 +205,11 @@ if (boardOrderForm) {
     row.classList.toggle('drop-after', !before);
   });
   list.addEventListener('dragleave', event => {
-    const row = event.target.closest('[data-board-order-id]');
+    const row = dropTarget(event);
     if (row && !row.contains(event.relatedTarget)) row.classList.remove('drop-before', 'drop-after');
   });
   list.addEventListener('drop', event => {
-    const row = event.target.closest('[data-board-order-id]');
+    const row = dropTarget(event);
     if (!dragged || !row || row === dragged) return;
     event.preventDefault();
     const item = dragged;
@@ -202,6 +217,22 @@ if (boardOrderForm) {
     else row.after(item);
     clearDrag();
     moved(item);
+  });
+
+  reset?.addEventListener('click', () => {
+    if (pending) return;
+    clearDrag();
+    selected?.classList.remove('is-selected');
+    selected = null;
+    const byId = new Map(rows().map(row => [rowId(row), row]));
+    for (const id of defaults) {
+      const row = byId.get(id);
+      row.parentElement.append(row);
+    }
+    resetting = reset.dataset.customOrder === 'yes';
+    sync();
+    announcement.textContent = reset.textContent;
+    one('[data-board-order-handle]', list)?.focus();
   });
 
   cancel.addEventListener('click', async () => {
@@ -222,9 +253,15 @@ if (boardOrderForm) {
     try {
       await request(boardOrderForm.dataset.endpoint, {
         method: 'POST',
-        body: JSON.stringify({ ids: nextIds, previousIds }),
+        body: JSON.stringify({ ids: nextIds, previousIds, ...(resetting ? { reset: true } : {}) }),
       });
       previousIds = nextIds;
+      if (displayOrder) {
+        reset.dataset.customOrder = resetting ? 'no' : 'yes';
+        resetting = false;
+        showAdminSaveModal(boardOrderForm, boardOrderForm.dataset.savedMessage, () => location.assign(boardOrderForm.dataset.return));
+        return;
+      }
       showAdminSaveModal(boardOrderForm, '게시물 순서를 저장했습니다.', () => {
         if (selected) one('[data-board-order-handle]', selected).focus({ preventScroll: true });
       });

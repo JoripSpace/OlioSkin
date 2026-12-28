@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 
 import { bodyLimit } from 'hono/body-limit';
 import { requireEnabledModule } from '../../admin/access.ts';
-import { auditFor } from '../../admin/audit.ts';
+import { auditFor, auditStatement } from '../../admin/audit.ts';
 import { formatDate } from '../../admin/ui.ts';
 import { layout } from '../../site.ts';
 import { randomHex, readUserSession } from '../../security.ts';
@@ -127,6 +127,11 @@ export function registerDigitalPublicRoutes(app:Hono<AppEnv>){
     const now=Date.now();const file=await c.env.DB.prepare(`SELECT f.storage_key,f.original_name,f.mime_type FROM digital_access_grants g JOIN digital_files f ON f.id=g.file_id WHERE g.order_item_id=? AND g.user_id=? AND g.status='active' AND g.starts_at<=? AND (g.expires_at IS NULL OR g.expires_at>?)`).bind(c.req.param('itemId'),user.id,now,now).first<{storage_key:string;original_name:string;mime_type:string}>();
     if(!file||!file.storage_key.startsWith('downloads/'))return c.notFound();
     const object=await c.env.STORAGE.get(file.storage_key);if(!object)return c.notFound();
+    // Record a served file only, without storing its URL or file contents.
+    if (c.req.method === 'GET') {
+      await auditStatement(c.env.DB,'digital.download','order_item',c.req.param('itemId'),{},user.id)
+        .run().catch(()=>console.warn('download_history_unavailable'));
+    }
     return new Response(object.body,{headers:{'Content-Type':file.mime_type,'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.original_name),'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}});
   });
 }

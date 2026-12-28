@@ -178,11 +178,21 @@ export type SlotState = 'open' | 'full' | 'closed' | 'unavailable';
 export type SlotAvailability = { time: string; capacity: number; booked: number; remaining: number; state: SlotState };
 export type DayAvailability = { date: string; state: SlotState; slots: SlotAvailability[] };
 
+/** Separate the date restrictions from the session cutoff, so the admin can explain both. */
+export function bookingDayRestriction(product: BookingProduct, date: string, today?: string) {
+  if (product.status !== 'active') return '판매 중지';
+  if (product.starts_on && date < product.starts_on) return '운영 시작 전';
+  if (product.ends_on && date > product.ends_on) return '운영 종료';
+  if (!(product.weekdays & (1 << weekday(date)))) return '운영 요일 아님';
+  if (!today) return null;
+  if (date < today) return '지난 날짜';
+  if (date > addDays(today, product.book_ahead_days)) return '예약 오픈 전';
+  return null;
+}
+
 /** 날짜·회차별 예약 가능 여부. booked 는 `${date} ${time}` → 예약 수량 */
 export function dayAvailability(product: BookingProduct, date: string, booked: ReadonlyMap<string, number>, closures: readonly BookingClosure[], now: number): DayAvailability {
-  const today = kstDate(now), last = addDays(today, product.book_ahead_days);
-  const dayOpen = product.status === 'active' && date >= today && date <= last && (product.weekdays & (1 << weekday(date))) !== 0
-    && (!product.starts_on || date >= product.starts_on) && (!product.ends_on || date <= product.ends_on);
+  const dayOpen = !bookingDayRestriction(product, date, kstDate(now));
   const matches = (item: BookingClosure) => item.closed_on === date && (item.product_id === null || item.product_id === product.id);
   const closedDay = closures.some(item => matches(item) && item.session_time === null);
   const slots = sessionTimes(product).map<SlotAvailability>(time => {

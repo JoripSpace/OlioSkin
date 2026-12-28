@@ -139,7 +139,7 @@ test('manual order page renders steps, member APIs, and preserves input on failu
     assert.match(digitalOrderHtml, /<td data-label="결제 금액" class="admin-number order-list-amount">/);
     assert.match(digitalOrderHtml, /<strong>영어 VOD <span class="muted">× 1<\/span><\/strong>/);
     assert.ok(digitalOrderHtml.includes(`<small class="order-list-number">${digitalOrder}</small>`));
-    assert.equal((digitalOrderHtml.match(/>결제 완료<\/span>/g) ?? []).length, 1);
+    assert.equal((digitalOrderHtml.split('<tbody>').at(-1)!.match(/>결제 완료<\/span>/g) ?? []).length, 1);
     assert.doesNotMatch(digitalOrderHtml, /data-order-transition/);
 
     const shippingHtml = await searchOrder('추가 상품');

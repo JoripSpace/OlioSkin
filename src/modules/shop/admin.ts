@@ -11,6 +11,10 @@ import { categoryIdsExist, categoryScope, readProductCategoryOptions } from './c
 import { bookingDetailsStatement, bookingFieldsSection } from './booking/admin-fields.ts';
 import { normalizePhone, readBookingDetails, type BookingDetails } from './booking/domain.ts';
 import { expireBookingOrders } from './booking/service.ts';
+import { availableOrderActions, bulkOrders, orderActions } from '../../admin/shop/order-bulk.ts';
+import { sharedProductsSql } from './booking/sql.ts';
+import { orderTypes, orderShortcuts, parseOrderFilters } from '../../admin/shop/order-filters.ts';
+import { readProductMenuTypes } from '../../admin/modules.ts';
 import { loadBookingOrderPanel, renderBookingOrderPanel } from './booking/admin.ts';
 import { adminProductKinds, courseCatalogCreateHref, courseCatalogEditorHref, freeCourseCatalogCreateHref, coursePassHref, coursePassListHref, productCatalogHref, productCategoriesHref, productRegistrationHref } from '../../admin/modules.ts';
 import { auditFor } from "../../admin/audit.ts";
@@ -59,7 +63,6 @@ import {
   paymentProviderLabel,
   paymentStatusLabel,
   refundStatusLabels,
-  resolveOrderStatusFilter,
   type OrderStatus,
   type OrderStatusGroup,
 } from "./domain.ts";
@@ -128,6 +131,7 @@ type OrderRow = {
   /** 비회원 주문(예약 포함)의 주문자 이름. 목록 화면에서 암호화된 주문 정보를 풀어 채운다. */
   customer_name?: string | null;
   booking_slot?: string | null;
+  booking_attendance?: string | null;
   provider: string;
   payment_status: string;
   refund_pending_amount: number;
@@ -195,6 +199,11 @@ const stockTracked = (catalogType?: string) => !catalogType || catalogType === '
 const won = formatAdminWon;
 
 type ShopFilters = {
+  enabledTypes?: readonly string[];
+  visit?: boolean;
+  slot?: { product: string; time: string };
+  slotNames?: string;
+  canAddOrder?: boolean;
   catalogType?: string;
   learningEnabled?: boolean;
   canManageShop?: boolean;
@@ -297,6 +306,7 @@ function orderListStatus(item: OrderRow) {
   if (item.workflow_status === 'pending_payment' && item.provider === 'manual' && item.payment_status === 'requested') {
     return { label: '입금 대기', tone: 'pending' };
   }
+  if (item.booking_slot && item.workflow_status === 'completed') return { label:item.booking_attendance==='no_show'?'노쇼':'이용 완료', tone:'on' };
   const tone = ['paid', 'preparing', 'ready_to_ship', 'shipped', 'delivered', 'completed'].includes(item.workflow_status) ? 'on' : 'off';
   return { label: orderStatusLabels[item.workflow_status], tone };
 }
@@ -317,12 +327,58 @@ function orderListState(item: OrderRow, href: string, canFulfill: boolean) {
   });
 }
 
-function orderListUrl(filters: Pick<ShopFilters, "status" | "group" | "catalogType">) {
+async function orderQuery(c: Context<AppEnv>) {
+  const types = [...await readProductMenuTypes(c.env.DB)];
+  if (c.get('enabledModuleIds').has('lms')) types.push('vod');
+  const { filters, clauses, values } = parseOrderFilters(c.req.query(), types);
+  if (filters.search) {
+    const match = await orderSearchFilter(c.env, filters.search);
+    clauses.push(match.clause);
+    values.push(...match.values);
+  }
+  return { filters, values, where: clauses.length ? ' WHERE ' + clauses.join(' AND ') : '' };
+}
+
+function orderParams(filters: ShopFilters) {
   const query = new URLSearchParams();
-  if (filters.catalogType === "booking") query.set("type", "booking");
+  if (filters.catalogType) query.set("type", filters.catalogType);
   if (filters.group) query.set("group", filters.group);
   if (filters.status) query.set("status", filters.status);
+  if (filters.search) query.set('q', filters.search);
+  if (filters.from) query.set('from', filters.from);
+  if (filters.to) query.set('to', filters.to);
+  if (filters.visit) query.set('dateBy', 'visit');
+  if (filters.catalogType === 'booking' && filters.slot) {
+    query.set('slotProduct', filters.slot.product);
+    query.set('slotTime', filters.slot.time);
+  }
+  return query;
+}
+
+function orderListUrl(filters: ShopFilters) {
+  const query = orderParams(filters);
   return `/admin/shop/orders${query.size ? `?${query.toString()}` : ""}`;
+}
+
+function orderTypeTabs(filters: ShopFilters) {
+  const types = orderTypes.filter(([key]) => filters.enabledTypes?.includes(key));
+  if (!types.length) return '';
+  return html`<nav class="filter-chips order-type-tabs" aria-label="상품 유형">
+    ${[['', '전체'], ...types].map(([type, label]) => {
+      const active = (filters.catalogType ?? '') === type;
+      const changeDate = filters.visit && type !== 'booking';
+      const switchingShortcut = type !== filters.catalogType && orderShortcuts.some(([kind,status]) => kind === filters.catalogType && status === filters.status);
+      const incompatible = switchingShortcut || type === 'booking' && (
+        (filters.group && filters.group !== 'cancel') ||
+        (filters.status && !bookingOrderStatuses.includes(filters.status as OrderStatus))
+      );
+      const href = orderListUrl({ ...filters, catalogType: type,
+        ...(changeDate ? { visit: false, from: '', to: '' } : {}),
+        ...(incompatible ? { status: '', group: '' } : {}),
+      });
+      return html`<a class="filter-chip ${active ? 'active' : ''}" href="${href}"${active ? html` aria-current="page"` : ''}>${tAdmin(label)}</a>`;
+    })}
+  </nav>`;
 }
 
 export function orderGroupFilterTabs(filters: ShopFilters) {
@@ -331,12 +387,7 @@ export function orderGroupFilterTabs(filters: ShopFilters) {
   if (!tabs?.length) return "";
   return html`<nav class="filter-chips" aria-label="묶음 상세 상태">
     ${tabs.map((tab) => {
-      const query = new URLSearchParams({ group: filters.group ?? "" });
-      if (tab.status) query.set("status", tab.status);
-      if (filters.search) query.set("q", filters.search);
-      if (filters.from) query.set("from", filters.from);
-      if (filters.to) query.set("to", filters.to);
-      if (filters.catalogType === "booking") query.set("type", "booking");
+      const query = orderParams({ ...filters, status: tab.status });
       return html`<a class="${`filter-chip ${(filters.status ?? "") === tab.status ? "active" : ""}`}" href="${`/admin/shop/orders?${query.toString()}`}">${tAdmin(tab.label)}</a>`;
     })}
   </nav>`;
@@ -368,35 +419,43 @@ export function shopPage(
     ? html`<a class="button" href=${filters.passList ? coursePassHref() : productCreateUrl}>${filters.passList ? tAdmin('첫 수강권 등록') : courseList ? tAdmin('첫 강의 등록') : tAdmin('첫 상품 등록')}</a>`
     : '';
   const itemEditorHref = (item: ProductRow) => filters.passList && canEditPass ? coursePassHref(item.id) : productEditHref(item);
-  const exportQuery = new URLSearchParams({
-    q: filters.search ?? "",
-    status: filters.status ?? "",
-    group: filters.group ?? "",
-    from: filters.from ?? "",
-    to: filters.to ?? "",
-    ...(filters.catalogType === "booking" ? { type: "booking" } : {}),
-  }).toString();
-  const hasOrderFilters = Boolean(filters.search || filters.status || filters.group || filters.from || filters.to);
+  const exportQuery = orderParams(filters).toString();
+  const hasOrderFilters = Boolean(exportQuery);
   const statusOptions = filters.group
     ? orderStatusGroups[filters.group]
     : [];
   const bookingOrders = filters.catalogType === 'booking';
-  const orderTitle = bookingOrders ? tAdmin('예약 신청 목록') : tAdmin('주문 관리');
+  const shortcuts = filters.group ? [] : orderShortcuts.filter(([type]) => type === filters.catalogType);
+  const currentShortcut = shortcuts.find(([,value]) => value === filters.status);
+  const orderTitle = tAdmin(currentShortcut?.[2] ?? '주문 관리');
+  const orderHint = filters.slot
+    ? [filters.slotNames || tAdmin('예약 상품'), filters.slot.time === 'daily' ? tAdmin('하루 단위') : filters.slot.time].join(' · ')
+    : filters.status === 'downloaded' ? '파일 전송 기록이 있는 주문입니다. 기록 기능을 적용한 이후의 요청부터 표시합니다.'
+    : filters.status === 'issued' ? '주문으로 수강권을 발급한 내역입니다. 이후 회수된 수강권도 포함합니다.'
+    : bookingOrders ? '예약 신청을 확인하고 무통장 입금 확인, 취소·환불, 이용 완료를 처리합니다.'
+    : '상태별 처리 대기 주문을 확인하고 다음 작업을 진행합니다.';
   const orderFilters = adminListFilters('/admin/shop/orders', adminSearchField('shop-order-search', filters.search ?? '', tAdmin(bookingOrders ? '상품명, 주문번호, 예약자 이름 또는 연락처' : '상품명, 주문번호 또는 구매자 이메일'), tAdmin('주문 검색')), html`
-    ${bookingOrders ? html`<input type="hidden" name="type" value="booking" />` : ''}
+    ${filters.catalogType ? html`<input type="hidden" name="type" value="${filters.catalogType}" />` : ''}
+    ${filters.slot ? html`<input type="hidden" name="slotProduct" value="${filters.slot.product}"/><input type="hidden" name="slotTime" value="${filters.slot.time}"/>` : ''}
     ${filters.group ? html`<input type="hidden" name="group" value=${filters.group} />` : ""}
     <select name="status" aria-label="주문 상태">
       <option value="">${tAdmin("전체 상태")}</option>
+      ${shortcuts.map(([,value,label])=>html`<option value="${value}"${value===filters.status?html` selected`:''}>${tAdmin(label)}</option>`)}
       ${filters.group
         ? statusOptions.map((value) => html`<option value="${value}"${filters.status === value ? html` selected` : ""}>${tAdmin(orderStatusLabels[value])}</option>`)
         : bookingOrders
-          ? bookingOrderStatuses.map((value) => html`<option value="${value}"${filters.status === value ? html` selected` : ''}>${tAdmin(orderStatusLabels[value])}</option>`)
-          : html`<option value="preparing,ready_to_ship"${filters.status === "preparing,ready_to_ship" ? html` selected` : ""}>배송 전</option>
-          ${Object.entries(orderStatusLabels).map(([value, label]) => html`<option value="${value}"${filters.status === value ? html` selected` : ''}>${tAdmin(label)}</option>`)}`}
+          ? bookingOrderStatuses.map((value) => html`<option value="${value}"${filters.status === value ? html` selected` : ''}>${tAdmin(value === 'pending_payment' ? '입금 대기' : value === 'completed' ? '전체 완료' : orderStatusLabels[value])}</option>`)
+          : html`${filters.catalogType === 'physical' ? '' : html`<option value="preparing,ready_to_ship"${filters.status === "preparing,ready_to_ship" ? html` selected` : ""}>배송 전</option>`}
+          ${Object.entries(orderStatusLabels).filter(([key])=>!shortcuts.some(([,value])=>value===key)).map(([value, label]) => html`<option value="${value}"${filters.status === value ? html` selected` : ''}>${tAdmin(label)}</option>`)}`}
     </select>
-    <div class="order-date-range"><label class="date-filter">시작일<input name="from" type="date" value="${filters.from ?? ''}"/></label>
+    ${bookingOrders ? html`<select name="dateBy" aria-label="날짜 기준">
+      <option value="order">주문일</option><option value="visit"${filters.visit ? html` selected` : ''}>이용일</option>
+    </select>` : ''}
+    <div class="order-date-range">
+    <label class="date-filter">시작일<input name="from" type="date" value="${filters.from ?? ''}"/></label>
     <label class="date-filter">종료일<input name="to" type="date" value="${filters.to ?? ''}"/></label></div>
-    `, hasOrderFilters ? orderListUrl({ catalogType: filters.catalogType }) : '', html`<a class="button ghost small" href="${`/admin/shop/orders/export.csv?${exportQuery}`}" download>CSV 내려받기</a>`);
+    <button class="button small" type="submit">조회</button>
+    `, hasOrderFilters ? '/admin/shop/orders' : '', html`<a class="button ghost small" href="${`/admin/shop/orders/export.csv?${exportQuery}`}" download>CSV 내려받기</a>`);
   const productTable = products.length
     ? html`<div class="admin-table-wrap">
         <table class="admin-table admin-catalog-table">
@@ -454,19 +513,9 @@ export function shopPage(
         <strong>${filters.passList ? tAdmin(narrowedList ? '조건에 맞는 수강권이 없습니다.' : '등록된 수강권이 없습니다.') : narrowedList ? tAdmin(courseList ? '조건에 맞는 강의가 없습니다.' : '조건에 맞는 상품이 없습니다.') : tAdmin(courseList ? '등록된 강의가 없습니다.' : '등록된 상품이 없습니다.')}</strong>
         ${narrowedList ? html`<p>필터를 초기화하거나 다른 조건으로 검색하세요.</p>` : html`<p>${tAdmin(filters.passList ? '수강권을 등록하면 가격과 판매 상태를 이곳에서 관리할 수 있습니다.' : courseList ? '강의를 등록하면 차시와 수강생을 이곳에서 관리할 수 있습니다.' : '상품을 등록하면 가격, 판매 상태와 재고를 이곳에서 관리할 수 있습니다.')}</p>${emptyCreateAction}`}
       </div>`;
-  const orderBulk = html`<form
-    class="admin-bulk-bar"
-    data-admin-bulk
-    data-endpoint="/api/admin/shop/orders/bulk"
-    hidden
-  >
-    <select name="action" aria-label="선택한 주문 작업">
-      <option value="">선택 작업</option>
-      ${bookingOrders ? '' : html`<option value="preparing">상품 준비 시작</option>
-      <option value="completed">배송 완료</option>`}
-      <option value="cancelled">결제 전 취소</option></select
-    ><button class="button ghost small" type="submit">일괄 적용</button>
-  </form>`;
+  const orderBulk = html`<div class="admin-bulk-bar" data-list-actions="orders" data-endpoint="/api/admin/shop/orders/bulk">
+    ${Object.entries(orderActions).map(([action,label])=>html`<span hidden data-bulk-choice="${action}">${tAdmin(label)}</span>`)}
+  </div>`;
   const orderTable = orders.length
     ? html`<div class="admin-table-wrap">
         <table class="admin-table admin-orders-table">
@@ -479,7 +528,7 @@ export function shopPage(
             const items = JSON.parse(item.item_preview ?? '[]') as Pick<OrderItemRow, 'product_name' | 'quantity'>[];
             const remaining = item.item_count - items.length;
             return html`<tr>
-              ${filters.canFulfillOrders ? html`<td data-label="선택"><input class="admin-row-check" type="checkbox" value="${item.id}" data-admin-row-select aria-label="${item.order_number + tAdmin(' 선택')}" /></td>` : ''}
+              ${filters.canFulfillOrders ? html`<td data-label="선택"><input class="admin-row-check" type="checkbox" value="${item.id}" data-admin-row-select data-allowed="${availableOrderActions(item,Boolean(filters.canAddOrder)).join(' ')}" aria-label="${item.order_number + tAdmin(' 선택')}" /></td>` : ''}
               <td data-label="주문 상품" class="admin-title-cell">
                 <a class="table-title" href="${href}">
                   ${items.length ? items.map(product => html`<strong>${product.product_name} <span class="muted">× ${product.quantity}</span></strong>`)
@@ -489,8 +538,8 @@ export function shopPage(
                   <small class="order-list-number">${item.order_number}</small>
                 </a>
               </td>
-              <td data-label="구매자">${item.user_email ?? (item.user_id ? tAdmin("탈퇴 회원") : item.customer_name ? html`${item.customer_name}<small>${tAdmin("비회원")}</small>` : tAdmin("비회원"))}</td>
-              <td data-label="주문 상태">
+              <td data-label="구매자"><span class="order-buyer">${item.user_email ?? (item.user_id ? tAdmin('탈퇴 회원') : html`${item.customer_name || ''}<span class="order-guest">${tAdmin('비회원')}</span>`)}</span></td>
+              <td data-label="주문 상태" data-order-state="${item.refund_pending_amount > 0 ? 'refund_pending' : item.booking_attendance === 'no_show' ? 'failed' : item.workflow_status}">
                 ${orderListState(item, href, Boolean(filters.canFulfillOrders))}
               </td>
               <td data-label="결제 금액" class="admin-number order-list-amount">${won(item.total_amount)}</td>
@@ -499,7 +548,7 @@ export function shopPage(
           })}</tbody>
         </table>
       </div>`
-    : filters.search || filters.from || filters.to
+    : filters.search || filters.from || filters.to || filters.catalogType
       ? html`<div class="empty admin-empty">
         <strong>검색 조건에 맞는 주문이 없습니다.</strong>
         <p>조건을 초기화하거나 다른 기간을 선택해 주세요.</p>
@@ -513,19 +562,21 @@ export function shopPage(
     html`<div${canReorder ? html` data-admin-order-scope=${catalogListUrl}` : ''}>
       ${adminListHeading(
         selected === "orders" ? orderTitle : listTitle,
-        selected === "orders" ? (bookingOrders ? tAdmin("예약 신청을 확인하고 무통장 입금 확인, 취소·환불, 이용 완료를 처리합니다.") : tAdmin("상태별 처리 대기 주문을 확인하고 다음 작업을 진행합니다.")) : filters.passList ? tAdmin('수강권의 판매 상태와 포함 강의를 확인합니다.') : filters.catalogType === 'vod' ? tAdmin('강의 가격과 판매 상태를 확인합니다.') : tAdmin("판매 상품을 찾고 가격, 판매 상태와 재고를 확인합니다."),
+        selected === "orders" ? tAdmin(orderHint) : filters.passList ? tAdmin('수강권의 판매 상태와 포함 강의를 확인합니다.') : filters.catalogType === 'vod' ? tAdmin('강의 가격과 판매 상태를 확인합니다.') : tAdmin("판매 상품을 찾고 가격, 판매 상태와 재고를 확인합니다."),
         total,
         selected === "products"
           ? html`${canReorder ? adminOrderToggle() : ''}
               ${filters.passList ? (canEditPass ? html`<a class="button" href=${coursePassHref()}>수강권 등록</a>` : '') : html`${productCreateUrl && filters.canManageShop && (filters.catalogType !== 'vod' || filters.canManageCourses) ? html`<a class="button" href=${productCreateUrl}>${filters.catalogType === 'vod' ? tAdmin('강의 등록') : tAdmin('상품 등록')}</a>` : ''}`}`
-          : html`<a class="button" href="/admin/shop/orders/new">주문 추가</a>`,
+          : html`${filters.group === 'cancel' ? html`<a class="button ghost" href="/admin/shop/refunds">환불 관리</a>` : ''}
+            ${bookingOrders ? html`<a class="button ghost" href="${'/admin/shop/bookings/schedule' + (filters.visit && filters.from ? '?date=' + filters.from : '')}">예약 현황</a>` : ''}
+            ${filters.canAddOrder ? html`<a class="button" href="/admin/shop/orders/new">주문 추가</a>` : ''}`,
       )}
       <section
         class="panel admin-list-panel"
         ${selected === "orders" ? html` data-admin-list` : ""}
       >
         ${selected === "orders"
-          ? html`${orderGroupFilterTabs(filters)}${orderFilters}${filters.canFulfillOrders ? orderBulk : ''}`
+          ? html`${orderTypeTabs(filters)}${orderGroupFilterTabs(filters)}${orderFilters}${orders.length && filters.canFulfillOrders ? orderBulk : ''}`
           : html`${catalogControls(filters)}
             ${canReorder ? adminOrderHelp(filters.passList ? '관리자 수강권 목록에 적용됩니다.' : '관리자 상품 목록에 적용됩니다.') : ''}`}${selected === "products"
           ? productTable
@@ -539,6 +590,9 @@ export function shopPage(
           group: filters.group ?? "",
           from: filters.from ?? "",
           to: filters.to ?? "",
+          dateBy: filters.visit ? 'visit' : '',
+          slotProduct: filters.slot?.product ?? '',
+          slotTime: filters.slot?.time ?? '',
           ...filters.catalogQuery,
         })}
       </section>
@@ -765,7 +819,7 @@ function orderDetailPage(
           <p class="muted">${formatDate(item.created_at)}</p>
         </div>
         <span
-          class="${`publish-state ${["paid", "preparing", "shipped", "completed"].includes(item.workflow_status) ? "on" : "off"}`}"
+          class="publish-state order-detail-state" data-order-state="${item.refund_pending_amount > 0 ? 'refund_pending' : item.workflow_status}"
           >${tAdmin(orderStatusLabels[item.workflow_status])}</span
         >
       </div>
@@ -1176,6 +1230,7 @@ function refundsPage(
         tAdmin("취소·환불"),
         tAdmin("PG 환불 결과와 무통장 환불 처리를 확인합니다. 무통장 환불은 실제 계좌 반환 후 완료로 표시하세요."),
         items.length,
+        html`<a class="button ghost" href="/admin/shop/orders?group=cancel">취소 목록</a>`,
       )}
       <section class="panel admin-list-panel">
         <nav class="filter-chips">
@@ -1318,42 +1373,12 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
       pageSize = 30,
       offset = (page - 1) * pageSize;
     if (view === "orders") {
-      const search = (c.req.query("q") || "").trim().slice(0, 100),
-        requestedStatus = c.req.query("status") || "",
-        requestedGroup = c.req.query("group") || "",
-        from = c.req.query("from") || "",
-        to = c.req.query("to") || "",
-        bookingOnly = c.req.query("type") === "booking";
-      if (bookingOnly) await expireBookingOrders(c.env.DB);
-      const selection = resolveOrderStatusFilter(requestedStatus, requestedGroup);
-      const selectedStatuses = selection.statuses;
-      const status = selection.status;
-      const group = selection.group;
-      const clauses: string[] = [],
-        values: Array<string | number> = [];
-      if (bookingOnly) clauses.push("EXISTS(SELECT 1 FROM order_item_bookings b WHERE b.order_id=o.id)");
-      if (search) {
-        const match = await orderSearchFilter(c.env, search);
-        clauses.push(match.clause);
-        values.push(...match.values);
-      }
-      if (selectedStatuses.length) {
-        clauses.push(`o.workflow_status IN (${selectedStatuses.map(() => '?').join(',')})`);
-        values.push(...selectedStatuses);
-      }
-      if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
-        clauses.push("o.created_at>=?");
-        values.push(new Date(`${from}T00:00:00+09:00`).getTime());
-      }
-      if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-        clauses.push("o.created_at<?");
-        values.push(new Date(`${to}T00:00:00+09:00`).getTime() + 86_400_000);
-      }
-      const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
-      const [items, count] = await Promise.all([
+      const { where, values, filters } = await orderQuery(c);
+      const [items, count, slotProducts] = await Promise.all([
         c.env.DB.prepare(
           `SELECT o.id,o.order_number,o.workflow_status,o.total_amount,o.created_at,u.email user_email,o.user_id,o.customer_snapshot_cipher,
             (SELECT b.visit_date||CASE WHEN b.session_time<>'' THEN ' '||b.session_time ELSE '' END FROM order_item_bookings b WHERE b.order_id=o.id ORDER BY b.visit_date,b.session_time LIMIT 1) booking_slot,
+            (SELECT b.attendance FROM order_item_bookings b WHERE b.order_id=o.id ORDER BY b.visit_date,b.session_time LIMIT 1) booking_attendance,
             (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) item_count,
             (SELECT json_group_array(json_object('product_name',summary.product_name,'quantity',summary.quantity))
               FROM (SELECT product_name,quantity FROM order_items WHERE order_id=o.id ORDER BY rowid LIMIT 3) summary) item_preview,
@@ -1370,6 +1395,8 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
         )
           .bind(...values)
           .first<{ count: number }>(),
+        filters.slot ? c.env.DB.prepare(`SELECT name FROM products WHERE id IN ${sharedProductsSql('?')} AND status<>'archived' ORDER BY name`)
+          .bind(filters.slot.product).all<{name:string}>() : undefined,
       ]);
       const orders = await withCustomerNames(c.env, items.results);
       return c.html(
@@ -1380,7 +1407,7 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
           page,
           Number(count?.count || 0),
           pageSize,
-          { search, status, group, from, to, catalogType: bookingOnly ? 'booking' : undefined, canFulfillOrders: hasPermission(c.get("adminActor").role, "orders.fulfill") },
+          { ...filters, slotNames: slotProducts?.results.map(p => p.name).join(' · '), canFulfillOrders: hasPermission(c.get("adminActor").role, "orders.fulfill"), canAddOrder: hasPermission(c.get("adminActor").role, "payments.manage") },
         )),
       );
     }
@@ -1460,39 +1487,18 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
       (await requirePagePermission(c, "orders.export")) ||
       (await requirePagePermission(c, "customer_data.read"));
     if (denied) return denied;
-    const search = (c.req.query("q") || "").trim().slice(0, 100),
-      requestedStatus = c.req.query("status") || "",
-      requestedGroup = c.req.query("group") || "",
-      from = c.req.query("from") || "",
-      to = c.req.query("to") || "",
-      clauses: string[] = [],
-      values: Array<string | number> = [];
-    const selectedStatuses = resolveOrderStatusFilter(requestedStatus, requestedGroup).statuses;
-    if (c.req.query("type") === "booking") clauses.push("EXISTS(SELECT 1 FROM order_item_bookings b WHERE b.order_id=o.id)");
-    if (search) {
-      const match = await orderSearchFilter(c.env, search);
-      clauses.push(match.clause);
-      values.push(...match.values);
-    }
-    if (selectedStatuses.length) {
-      clauses.push(`o.workflow_status IN (${selectedStatuses.map(() => '?').join(',')})`);
-      values.push(...selectedStatuses);
-    }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
-      clauses.push("o.created_at>=?");
-      values.push(new Date(`${from}T00:00:00+09:00`).getTime());
-    }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-      clauses.push("o.created_at<?");
-      values.push(new Date(`${to}T00:00:00+09:00`).getTime() + 86_400_000);
-    }
-    const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
+    const { where, values, filters } = await orderQuery(c);
     const { results } = await c.env.DB.prepare(
-      `SELECT o.order_number,o.workflow_status,o.total_amount,o.currency,o.created_at,COALESCE(u.email,'') user_email,p.provider,p.status payment_status FROM orders o LEFT JOIN users u ON u.id=o.user_id JOIN payments p ON p.order_id=o.id${where} ORDER BY o.created_at DESC LIMIT 5000`,
+      `SELECT o.order_number,o.workflow_status,o.total_amount,o.currency,o.created_at,COALESCE(u.email,'') user_email,p.provider,p.status payment_status,
+        (SELECT GROUP_CONCAT(TRIM(b.visit_date||' '||b.session_time),', ') FROM order_item_bookings b WHERE b.order_id=o.id) booking_slot
+        FROM orders o LEFT JOIN users u ON u.id=o.user_id
+        LEFT JOIN payments p ON p.id=(SELECT latest.id FROM payments latest WHERE latest.order_id=o.id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)
+        ${where} ORDER BY o.created_at DESC,o.id DESC LIMIT 5000`,
     )
       .bind(...values)
       .all<{
         order_number: string;
+        booking_slot: string | null;
         workflow_status: string;
         total_amount: number;
         currency: string;
@@ -1513,6 +1519,7 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
         "금액",
         "통화",
         "주문일",
+        ...(filters.catalogType === 'booking' ? ['이용 일시'] : []),
       ],
       ...results.map((row) => [
         row.order_number,
@@ -1523,6 +1530,7 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
         row.total_amount,
         row.currency,
         new Date(row.created_at).toISOString(),
+        ...(filters.catalogType === 'booking' ? [row.booking_slot ?? ''] : []),
       ]),
     ];
     c.header("Content-Type", "text/csv; charset=utf-8");
@@ -2180,37 +2188,7 @@ export function registerShopAdminApi(app: Hono<AppEnv>) {
     ]);
     return c.json({ ok: true, id }, 201);
   });
-  app.post("/api/admin/shop/orders/bulk", async (c) => {
-    const denied = requireApiPermission(c, "orders.fulfill");
-    if (denied) return denied;
-    const data = await readJson(c.req),
-      ids = [...new Set(Array.isArray(data.ids) ? data.ids.map(String) : [])],
-      status = String(data.action || "") as OrderStatus;
-    if (
-      !ids.length ||
-      ids.length > 100 ||
-      ids.some((id) => !/^[a-f0-9]{32}$/.test(id)) ||
-      !["preparing", "completed", "cancelled"].includes(status)
-    )
-      return c.json({ error: "invalid_input" }, 400);
-    let updated = 0;
-    const skipped: string[] = [];
-    for (const id of ids) {
-      const result = await transitionOrder(
-        c.env.DB,
-        id,
-        status,
-        c.get("adminActor").username,
-      );
-      if (result.status === 200) {
-        updated++;
-        await auditFor(c, "order.transition.bulk", "order", id, {
-          status,
-        }).run();
-      } else skipped.push(id);
-    }
-    return c.json({ ok: true, updated, skipped });
-  });
+  app.post("/api/admin/shop/orders/bulk", bulkOrders);
   app.post("/api/admin/shop/orders/:id/transition", async (c) => {
     const denied = requireApiPermission(c, "orders.fulfill");
     if (denied) return denied;

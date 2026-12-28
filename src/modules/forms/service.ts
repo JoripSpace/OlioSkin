@@ -1,7 +1,7 @@
-import { encryptJson, hashOpaqueToken, randomHex } from '../../security.ts';
+import { encryptJson, hashPassword, hashOpaqueToken, randomHex } from '../../security.ts';
 
 export type FormField={key:string;label:string;type:'text'|'textarea'|'email'|'tel'|'select'|'number'|'date';required:boolean;options:string[]};
-export type FormRow={id:string;slug:string;title:string;description:string;kind:'consultation'|'event';fields_json:string;consent_text:string;enabled:number;opens_at:number|null;closes_at:number|null;event_at:number|null;location:string;capacity:number|null;created_at:number;updated_at:number};
+export type FormRow={id:string;slug:string;title:string;description:string;kind:'generic'|'consultation'|'event';reply_enabled?:number;notify_enabled?:number;fields_json:string;consent_text:string;enabled:number;opens_at:number|null;closes_at:number|null;event_at:number|null;location:string;capacity:number|null;created_at:number;updated_at:number};
 export const submissionStatuses=['received','reviewing','completed','cancelled'] as const;
 export type SubmissionStatus=typeof submissionStatuses[number];
 export const submissionLabels={received:'신규',reviewing:'처리 중',completed:'처리 완료',cancelled:'취소'};
@@ -48,7 +48,7 @@ export function readValues(fields:FormField[],input:unknown){
   return values;
 }
 
-export async function submitForm(db:D1Database,form:FormRow,input:Record<string,unknown>,key:string,encryptionKey:string,salt:string){
+export async function submitForm(db:D1Database,form:FormRow,input:Record<string,unknown>,key:string,encryptionKey:string,salt:string,notify=false){
   if(!/^[a-zA-Z0-9_-]{16,100}$/.test(key))return {status:400,body:{error:'invalid_idempotency_key'}};
   const rawValues=input.values&&typeof input.values==='object'&&!Array.isArray(input.values)?input.values as Record<string,unknown>:{};
   const requestHash=await hashOpaqueToken(JSON.stringify({version:input.version,consent:input.consent,values:Object.fromEntries(Object.keys(rawValues).sort().map(key=>[key,rawValues[key]]))}),salt);
@@ -60,12 +60,21 @@ export async function submitForm(db:D1Database,form:FormRow,input:Record<string,
   if(formAvailability(form,now)!=='open')return {status:409,body:{error:'form_closed'}};
   const values=readValues(fields,input.values);
   if(!values)return {status:400,body:{error:'invalid_fields',message:'입력값과 필수 항목을 확인해 주세요.'}};
+  const password = typeof input.password === 'string' ? input.password : '';
+  if (form.reply_enabled && (password.length < 8 || password.length > 72)) return {status:400,body:{error:'invalid_password',message:'답변 조회 비밀번호는 8~72자로 입력해 주세요.'}};
+  const credentials = form.reply_enabled ? await hashPassword(password) : null;
   const id=randomHex(16),cipher=await encryptJson(values,encryptionKey);
   try {
-    const inserted=await db.prepare(`INSERT INTO form_submissions(id,form_id,payload_cipher,schema_json,consent_text,consent_at,idempotency_key,request_hash,created_at,updated_at)
-      SELECT ?,id,?,?,?,?,?,?,?,? FROM forms WHERE id=? AND enabled=1 AND updated_at=? AND (opens_at IS NULL OR opens_at<=?) AND (closes_at IS NULL OR closes_at>?)
+    const insert=db.prepare(`INSERT INTO form_submissions(id,form_id,payload_cipher,schema_json,consent_text,consent_at,idempotency_key,request_hash,created_at,updated_at,password_salt,password_hash)
+      SELECT ?,id,?,?,?,?,?,?,?,?,?,? FROM forms WHERE id=? AND enabled=1 AND updated_at=? AND (opens_at IS NULL OR opens_at<=?) AND (closes_at IS NULL OR closes_at>?)
       AND (capacity IS NULL OR (SELECT COUNT(*) FROM form_submissions WHERE form_id=forms.id AND status!='cancelled')<capacity)`)
-      .bind(id,cipher,form.fields_json,form.consent_text,now,key,requestHash,now,now,form.id,form.updated_at,now,now).run();
+      .bind(id,cipher,form.fields_json,form.consent_text,now,key,requestHash,now,now,credentials?.salt??null,credentials?.hash??null,form.id,form.updated_at,now,now);
+    const inserted = notify && form.notify_enabled ? (await db.batch([
+      insert,
+      db.prepare(`INSERT INTO outbox_events(id,event_type,aggregate_type,aggregate_id,payload_json,status,attempts,available_at,created_at)
+        SELECT ?,'email.form_received','form_submission',id,'{}','pending',0,?,? FROM form_submissions WHERE id=?`)
+        .bind(randomHex(16),now,now,id),
+    ]))[0] : await insert.run();
     if(!inserted.meta.changes)return {status:409,body:{error:'form_unavailable',message:'접수가 마감되었거나 신청 항목이 변경되었습니다.'}};
     return {status:201,body:{ok:true,id}};
   }catch(error){
@@ -89,4 +98,22 @@ export async function changeSubmissionStatus(db:D1Database,id:string,status:Subm
     db.prepare(`INSERT INTO form_submission_history(id,submission_id,previous_status,next_status,actor_id,created_at) SELECT ?,?,?,?,?,? WHERE changes()>0`).bind(randomHex(16),id,existing.status,status,actor,now),
   ]);
   return results[0].meta.changes?{status:200,body:{ok:true}}:{status:409,body:{error:'status_changed'}};
+}
+
+export async function replyToSubmission(db: D1Database, id: string, body: string, actor: string) {
+  if (!body || body.length > 5000) return false;
+  const now = Date.now(), replyId = randomHex(16);
+  // A duplicate click cannot publish the same reply twice. Cancelled seats stay released.
+  const [reply] = await db.batch([
+    db.prepare(`INSERT INTO form_submission_replies(id,submission_id,body,actor_id,created_at)
+      SELECT ?,id,?,?,? FROM form_submissions WHERE id=? AND password_hash IS NOT NULL AND status!='cancelled'
+      AND NOT EXISTS (SELECT 1 FROM form_submission_replies WHERE submission_id=? AND body=? AND created_at>=?)`)
+      .bind(replyId,body,actor,now,id,id,body,now-60000),
+    db.prepare(`INSERT INTO form_submission_history(id,submission_id,previous_status,next_status,actor_id,created_at)
+      SELECT ?,id,status,'completed',?,? FROM form_submissions WHERE id=? AND status!='completed'
+      AND EXISTS (SELECT 1 FROM form_submission_replies WHERE id=?)`).bind(randomHex(16),actor,now,id,replyId),
+    db.prepare(`UPDATE form_submissions SET status='completed',updated_at=? WHERE id=?
+      AND EXISTS (SELECT 1 FROM form_submission_replies WHERE id=?)`).bind(now,id,replyId),
+  ]);
+  return Boolean(reply.meta.changes);
 }

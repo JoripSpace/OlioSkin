@@ -113,4 +113,4 @@ export type CmsLearningLesson = {
 export type CmsEnrollment = {id:string;slug:string;title:string;subject:string;level:string;image_key:string|null;status:string;state:string;starts_at:number|null;expires_at:number|null;required_count:number;completed_count:number};
 export type CmsFormSummary = {slug:string;title:string;description:string;kind:string;event_at:number|null;location:string;state:string};
 export type CmsFormField = {key:string;label:string;type:string;required:boolean;options:string[]};
-export type CmsForm = {slug:string;title:string;description:string;kind:string;fields:CmsFormField[];consentText:string;version:number;eventAt:number|null;location:string;state:string;remaining:number|null};
+export type CmsForm = {slug:string;title:string;description:string;kind:string;replyEnabled:boolean;fields:CmsFormField[];consentText:string;version:number;eventAt:number|null;location:string;state:string;remaining:number|null};

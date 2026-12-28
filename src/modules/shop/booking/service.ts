@@ -1,3 +1,4 @@
+import { holdingSql, sharedProductsSql } from './sql.ts';
 import { encryptJson, hashOpaqueToken, randomHex } from '../../../security.ts';
 import { claimIdempotency, completeIdempotency, releaseIdempotency, validIdempotencyKey } from '../../../lib/idempotency.ts';
 import { legacyOrderStatus, type OrderStatus } from '../domain.ts';
@@ -22,13 +23,6 @@ const productColumns = `p.id,p.slug,p.name,p.description,p.price,p.compare_at_pr
   b.deposit,b.duration_minutes,b.booking_mode,b.session_times,b.capacity,b.capacity_group,b.unit_label,b.min_quantity,b.max_quantity,
   b.weekdays,b.starts_on,b.ends_on,b.min_notice_hours,b.book_ahead_days,b.extra_fields_json`;
 const productJoin = `FROM products p JOIN product_booking_details b ON b.product_id=p.id WHERE p.catalog_type='service'`;
-
-/** 정원을 차지하는 주문. 입금 대기는 입금 기한이 남아 있을 때만 자리를 잡는다. 취소 요청은 마감(취소 완료)될 때까지 자리를 지킨다. */
-export const holdingSql = `(o.workflow_status IN ('paid','payment_review','preparing','cancel_requested','partially_refunded','completed')
-  OR (o.workflow_status='pending_payment' AND o.reservation_expires_at>?))`;
-/** 같은 정원 공유 그룹에 속한 상품 id 목록. productSql 은 기준 상품 id 를 돌려주는 SQL 식이다. */
-const sharedProductsSql = (productSql: string) => `(SELECT g.product_id FROM product_booking_details g, product_booking_details me
-  WHERE me.product_id=${productSql} AND (g.product_id=me.product_id OR (me.capacity_group<>'' AND g.capacity_group=me.capacity_group)))`;
 
 export async function loadBookingSettings(db: D1Database) {
   const row = await db.prepare('SELECT setting_value FROM site_settings WHERE setting_key=?').bind(bookingSettingsKey).first<{ setting_value: string }>();
@@ -318,7 +312,7 @@ export async function recordAttendance(db: D1Database, orderId: string, attendan
     .bind(orderId).first<{ workflow_status: OrderStatus }>();
   if (!current || !['paid', 'preparing'].includes(current.workflow_status)) return { status: 409, body: { error: 'invalid_transition' } };
   const [update] = await db.batch([
-    db.prepare(`UPDATE orders SET status=?,workflow_status='completed',completed_at=?,updated_at=? WHERE id=? AND workflow_status=?`)
+    db.prepare(`UPDATE orders SET status=?,workflow_status='completed',completed_at=?,updated_at=? WHERE id=? AND workflow_status=? AND NOT EXISTS(SELECT 1 FROM payments WHERE order_id=orders.id AND refund_pending_amount>0)`)
       .bind(legacyOrderStatus('completed'), now, now, orderId, current.workflow_status),
     db.prepare(`UPDATE order_item_bookings SET attendance=? WHERE order_id=? AND changes()>0`).bind(attendance, orderId),
     db.prepare(`INSERT INTO order_status_history(id,order_id,previous_status,next_status,reason,actor_type,actor_id,created_at) SELECT ?,?,?,'completed',?,'admin',?,? WHERE changes()>0`)

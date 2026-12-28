@@ -889,7 +889,8 @@ export async function transitionOrder(
   if (!canTransitionOrder(current.workflow_status, next) || !['preparing', 'shipped', 'completed', 'cancelled'].includes(next)) {
     return { status: 409, body: { error: 'invalid_transition' } };
   }
-  // 결제 완료에서 바로 완료하는 길은 배송 없는 주문의 단건 '완료 처리'에만 연다.
+  if (next === 'preparing' && !current.needs_shipping) return { status:409, body:{error:'invalid_transition'} };
+  // Non-shipping completion must be requested explicitly.
   if (current.workflow_status === 'paid' && next === 'completed' && (!options.completeUnshipped || current.needs_shipping)) {
     return { status: 409, body: { error: 'invalid_transition', message: current.needs_shipping ? '배송 상품이 있는 주문은 배송 절차로 완료해 주세요.' : '이 주문은 주문 상세에서 완료 처리해 주세요.' } };
   }
@@ -899,23 +900,24 @@ export async function transitionOrder(
   if (next === 'shipped' && (!shipment?.carrier.trim() || !shipment.trackingNumber.trim())) {
     return { status: 400, body: { error: 'shipment_required' } };
   }
-  const now = Date.now();
+  const now = Date.now(), historyId = randomHex(16);
   const statements = [
-    db.prepare(`UPDATE orders SET status=?,workflow_status=?,updated_at=?,cancelled_at=CASE WHEN ?='cancelled' THEN ? ELSE cancelled_at END,completed_at=CASE WHEN ?='completed' THEN ? ELSE completed_at END WHERE id=? AND workflow_status=?`).bind(legacyOrderStatus(next), next, now, next, now, next, now, orderId, current.workflow_status),
-    db.prepare(`INSERT INTO order_status_history(id,order_id,previous_status,next_status,actor_type,actor_id,created_at) VALUES(?,?,?,?, 'admin',?,?)`).bind(randomHex(16), orderId, current.workflow_status, next, actorId, now),
+    db.prepare(`UPDATE orders SET status=?,workflow_status=?,updated_at=?,cancelled_at=CASE WHEN ?='cancelled' THEN ? ELSE cancelled_at END,completed_at=CASE WHEN ?='completed' THEN ? ELSE completed_at END WHERE id=? AND workflow_status=? AND NOT EXISTS(SELECT 1 FROM payments WHERE order_id=orders.id AND refund_pending_amount>0)`).bind(legacyOrderStatus(next), next, now, next, now, next, now, orderId, current.workflow_status),
+    db.prepare(`INSERT INTO order_status_history(id,order_id,previous_status,next_status,actor_type,actor_id,created_at) SELECT ?,?,?,?, 'admin',?,? WHERE changes()>0`).bind(historyId, orderId, current.workflow_status, next, actorId, now),
   ];
   if (next === 'cancelled') {
-    statements.push(db.prepare(`UPDATE inventory_reservations SET status='released',updated_at=? WHERE order_id=? AND status='active'`).bind(now, orderId));
-    statements.push(db.prepare(`UPDATE payments SET status='cancelled',updated_at=? WHERE order_id=? AND status='requested'`).bind(now, orderId));
+    statements.push(db.prepare(`UPDATE inventory_reservations SET status='released',updated_at=? WHERE order_id=? AND status='active' AND EXISTS(SELECT 1 FROM order_status_history WHERE id=?)`).bind(now, orderId, historyId));
+    statements.push(db.prepare(`UPDATE payments SET status='cancelled',updated_at=? WHERE order_id=? AND status='requested' AND EXISTS(SELECT 1 FROM order_status_history WHERE id=?)`).bind(now, orderId, historyId));
   }
   if (next === 'preparing') {
-    statements.push(db.prepare(`INSERT INTO shipments(id,order_id,status,created_at,updated_at) VALUES(?,?,'preparing',?,?) ON CONFLICT(order_id) DO UPDATE SET status='preparing',updated_at=excluded.updated_at`).bind(randomHex(16), orderId, now, now));
+    statements.push(db.prepare(`INSERT INTO shipments(id,order_id,status,created_at,updated_at) SELECT ?,?,'preparing',?,? WHERE changes()>0 ON CONFLICT(order_id) DO UPDATE SET status='preparing',updated_at=excluded.updated_at`).bind(randomHex(16), orderId, now, now));
   }
   if (next === 'shipped' && shipment) {
-    statements.push(db.prepare(`INSERT INTO shipments(id,order_id,carrier,tracking_number,status,shipped_at,created_at,updated_at) VALUES(?,?,?,?, 'shipped',?,?,?) ON CONFLICT(order_id) DO UPDATE SET carrier=excluded.carrier,tracking_number=excluded.tracking_number,status='shipped',shipped_at=excluded.shipped_at,updated_at=excluded.updated_at`).bind(randomHex(16), orderId, shipment.carrier.trim(), shipment.trackingNumber.trim(), now, now, now));
+    statements.push(db.prepare(`INSERT INTO shipments(id,order_id,carrier,tracking_number,status,shipped_at,created_at,updated_at) SELECT ?,?,?,?, 'shipped',?,?,? WHERE changes()>0 ON CONFLICT(order_id) DO UPDATE SET carrier=excluded.carrier,tracking_number=excluded.tracking_number,status='shipped',shipped_at=excluded.shipped_at,updated_at=excluded.updated_at`).bind(randomHex(16), orderId, shipment.carrier.trim(), shipment.trackingNumber.trim(), now, now, now));
   }
-  if (next === 'completed') statements.push(db.prepare(`UPDATE shipments SET status='delivered',delivered_at=?,updated_at=? WHERE order_id=?`).bind(now, now, orderId));
-  await db.batch(statements);
+  if (next === 'completed') statements.push(db.prepare(`UPDATE shipments SET status='delivered',delivered_at=?,updated_at=? WHERE order_id=? AND changes()>0`).bind(now, now, orderId));
+  const [changed] = await db.batch(statements);
+  if (!changed.meta.changes) return {status:409,body:{error:'invalid_transition'}};
   return { status: 200, body: { ok: true } };
 }
 

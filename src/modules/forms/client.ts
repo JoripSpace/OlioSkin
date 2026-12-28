@@ -5,8 +5,6 @@ all('[data-definition-form]').forEach(form => {
   const empty = one('[data-definition-empty]', form);
   const template = one('[data-definition-template]', form);
   const submit = one('button[type=submit]', form);
-  const kind = one('[name=kind]', form);
-  const eventSettings = one('[data-definition-event]', form);
   const rows = () => all('[data-definition-field]', fields);
   const input = (row, name) => one('[name=field_' + name + ']', row);
   const usedKeys = new Set(rows().map(row => input(row, 'key').value));
@@ -45,11 +43,6 @@ all('[data-definition-form]').forEach(form => {
       one('[data-definition-options]', event.target.closest('[data-definition-field]')).hidden = event.target.value !== 'select';
     }
   });
-  function syncEventSettings() {
-    eventSettings.hidden = kind.value !== 'event' && !one('[name=event_at]', form).value && !one('[name=location]', form).value;
-  }
-  kind.addEventListener('change', syncEventSettings);
-  eventSettings.addEventListener('change', syncEventSettings);
   syncRows();
 
   form.addEventListener('submit', async event => {
@@ -78,6 +71,8 @@ all('[data-definition-form]').forEach(form => {
 
     data.version = Number(form.dataset.version);
     data.enabled = data.enabled === '1';
+    data.reply_enabled = form.elements.reply_enabled.checked;
+    data.notify_enabled = form.elements.notify_enabled.checked;
     if (data.enabled && !data.consent_text.trim()) return message(form, '접수를 열려면 개인정보 수집·이용 동의 안내를 입력해 주세요.', 'error');
     for (const key of ['opens_at', 'closes_at', 'event_at']) data[key] = data[key] ? new Date(data[key]).toISOString() : null;
     if (data.opens_at && data.closes_at && data.closes_at <= data.opens_at) return message(form, '접수 종료를 시작 이후로 설정해 주세요.', 'error');
@@ -91,7 +86,7 @@ all('[data-definition-form]').forEach(form => {
       });
       form.dataset.id = result.id;
       form.dataset.version = String(result.version);
-      showAdminSaveModal(form, '신청 양식을 저장했습니다.', () => location.assign('/admin/forms/' + encodeURIComponent(result.id) + '/edit'));
+      showAdminSaveModal(form, '폼을 저장했습니다.', () => location.assign('/admin/forms/' + encodeURIComponent(result.id) + '/edit'));
     } catch (error) {
       message(form, error.message, 'error');
     } finally {
@@ -107,8 +102,23 @@ all('[data-submission-form]').forEach(form => form.addEventListener('submit', as
       method: 'PATCH',
       body: JSON.stringify(Object.fromEntries(new FormData(form))),
     });
-    message(form, '신청 처리를 저장했습니다.', 'success');
+    showAdminSaveModal(form, '처리 내용을 저장했습니다.', () => location.reload());
   } catch (error) {
+    message(form, error.message, 'error');
+  }
+}));
+all('[data-submission-reply]').forEach(form => form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = one('button',form);
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await request('/api/admin/forms/submissions/' + encodeURIComponent(form.dataset.id) + '/replies', {
+      method: 'POST', body: JSON.stringify({body: form.elements.body.value})
+    });
+    showAdminSaveModal(form, '답변을 등록했습니다.', () => location.reload());
+  } catch (error) {
+    button.disabled = false;
     message(form, error.message, 'error');
   }
 }));

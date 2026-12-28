@@ -136,7 +136,7 @@ export function parseOrderStatusFilter(value: string): OrderStatus[] {
 export const orderStatusGroups = {
   pre_shipping: ['preparing', 'ready_to_ship'],
   delivery_completed: ['delivered', 'completed'],
-  cancel: ['cancel_requested', 'cancelled'],
+  cancel: ['cancel_requested', 'cancelled', 'partially_refunded', 'refunded'],
   return: ['return_requested', 'return_in_progress', 'returned'],
   exchange: ['exchange_requested', 'exchange_in_progress', 'exchanged'],
 } as const satisfies Record<string, readonly OrderStatus[]>;
@@ -153,6 +153,8 @@ export const orderStatusGroupTabs: Partial<Record<OrderStatusGroup, ReadonlyArra
     { label: '전체', status: '' },
     { label: '취소 요청', status: 'cancel_requested' },
     { label: '취소 완료', status: 'cancelled' },
+    { label: '부분 환불', status: 'partially_refunded' },
+    { label: '환불 완료', status: 'refunded' },
   ],
   return: [
     { label: '전체', status: '' },

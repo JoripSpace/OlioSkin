@@ -1,13 +1,15 @@
+import { orderShortcuts } from './shop/order-filters.ts';
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from '../lib/password-policy.ts';
 import { raw } from 'hono/html';
 import { adminHtml as html, adminFormatLocale, adminLocale, formatAdminWon, tAdmin } from './locale.ts';
 import { ADMIN_CSS_HREF, ADMIN_JS_HREF } from './asset-urls.ts';
+import { displayOrderIds, displayOrderKeys, inDisplayOrder, readDisplayOrder, type DisplayRow, type DisplayOrderScope } from './display-order.ts';
 import { adminLandingPages, adminLandingSettingKey, isAdminLandingPageAvailable, parseStoredProductMenuTypes, productMenuSettingKey, courseCatalogHref, adminModules, adminNavigation, adminSettingsSections, configurableProductMenus, defaultProductMenuTypes, coursePassHref, coursePassListHref, productCatalogHref, productCategoriesHref, productRegistrationHref, fixedAdminModules, retainedAdminModules, moduleLabel, moduleRequirements, type AdminNavigationChild, type AdminNavigationItem } from './modules.ts';
 import { siteConfig } from '../site-config.ts';
 import { accountCaptchaWidget } from '../modules/users/captcha.ts';
 import { accountCaptchaModes, accountCaptchaSettings, accountCaptchaStrengths, captchaEnabled, captchaScopeKey, captchaScopes, type CaptchaScope } from '../modules/users/captcha-settings.ts';
 import { sanitizeRichText } from '../modules/posts/rich-text.ts';
-import type { ActivityRow, AuditLogRow, InquiryListRow, InquiryRow, InquiryStatus, MediaAssetRow } from '../types.ts';
+import type { ActivityRow, AuditLogRow, InquiryRow, InquiryStatus, MediaAssetRow } from '../types.ts';
 import type { BoardRow } from '../modules/posts/boards.ts';
 import { attachmentBytesToMb, DEFAULT_ATTACHMENT_BYTES, MAX_ATTACHMENT_MB } from '../modules/posts/attachment-size.ts';
 import { fieldOptionLabel, fieldOptions, fieldValueMap, type BoardField } from '../modules/posts/fields.ts';
@@ -141,15 +143,16 @@ const adminNavIconPaths: Record<string, string> = {
   users: '<circle cx="10" cy="7" r="2.8"/><path d="M4 16.5c.7-2.4 2.7-3.8 6-3.8s5.3 1.4 6 3.8"/>',
   inquiries: '<path d="M4 5.5h12v7.5H8l-4 3v-3H4z"/><path d="M7 8.5h6M7 11h4"/>',
   shop: '<path d="M4 7h12l-1 9H5L4 7Z"/><path d="M7 7a3 3 0 0 1 6 0"/>',
-  'shop-physical': '<path d="M3 7l7-4 7 4v7l-7 4-7-4zM3 7l7 4 7-4M10 11v7"/>',
-  'shop-digital': '<path d="M10 3v9m-4-4 4 4 4-4M4 14v3h12v-3"/>',
-  'shop-service': '<rect x="3" y="6" width="14" height="11" rx="2"/><path d="M7 6V3h6v3M3 11h14"/>',
-  'shop-vod': '<rect x="3" y="4" width="14" height="12" rx="2"/><path d="m8 7 5 3-5 3z"/>',
+  'product-physical': '<path d="M3 6.5 10 3l7 3.5v7L10 17l-7-3.5zM3 6.5l7 3.6 7-3.6M10 10v7M6.5 4.8l7 3.5"/>',
+  'product-digital': '<path d="M10 3v9m-4-4 4 4 4-4M3.5 12v4.5h13V12"/>',
+  'product-booking': '<path d="M3 4.5h14V8a2 2 0 0 0 0 4v3.5H3V12a2 2 0 0 0 0-4zM12 5v1m0 3v2m0 3v1"/>',
+  'product-service': '<path d="M4 8a6 6 0 1 1 12 0v5a3 3 0 0 1-3 3h-2"/><rect x="3" y="8" width="3.5" height="5.5" rx="1"/><rect x="13.5" y="8" width="3.5" height="5.5" rx="1"/>',
   'shop-orders': '<path d="M4 4.5h12v11H4z"/><path d="M7 8h6M7 11h6M7 14h3"/>',
   'shop-operations': '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5v3.8l2.5 1.5"/>',
-  'shop-settings': '<path d="M8.7 3.3h2.6l.5 2a5.8 5.8 0 0 1 1.3.8l1.9-.7 1.3 2.2-1.5 1.4a5.5 5.5 0 0 1 0 1.6l1.5 1.4-1.3 2.2-1.9-.7a5.8 5.8 0 0 1-1.3.8l-.5 2H8.7l-.5-2a5.8 5.8 0 0 1-1.3-.8l-1.9.7-1.3-2.2 1.5-1.4a5.5 5.5 0 0 1 0-1.6L3.7 7.6 5 5.4l1.9.7a5.8 5.8 0 0 1 1.3-.8l.5-2Z"/><circle cx="10" cy="10" r="2.3"/>',
+  'shop-settings': '<rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M3 8h14M6 12h3"/>',
   lms: '<path d="m3.5 6 6.5-2.7L16.5 6 10 8.7 3.5 6Z"/><path d="M5.5 8v4.5c2.5 1.8 6.5 1.8 9 0V8"/>',
-  'lms-operations': '<path d="M4 15.5h12M6 12V8M10 12V5M14 12V7"/>',
+  'product-vod': '<rect x="2.5" y="3.5" width="15" height="11" rx="2"/><path d="m8.5 7 4 2.1-4 2.1zM7 17h6"/>',
+  'lms-students': '<path d="M2.5 6.5 10 3l7.5 3.5L10 10zM5 8v4c2 2.5 8 2.5 10 0V8M17.5 6.5V12"/>',
   audit: '<rect x="5" y="3.5" width="10" height="13" rx="1.5"/><path d="M7.5 7.5h5M7.5 10.5h5M7.5 13.5h3"/>',
   operations: '<path d="M4 6h12M4 10h12M4 14h8"/>',
   modules: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5v7M6.5 10h7"/>',
@@ -183,19 +186,27 @@ function adminCloseIcon() {
 
 function adminNavCount(key: string | undefined, tone = 'neutral') {
   return key
-    ? html`<span class="${`admin-nav-count is-${tone}`}" data-admin-nav-count=${key}><!-- shop-nav-count:${key} --></span>`
+    ? html`<span class="${`admin-nav-count is-${tone}`}" data-admin-nav-count=${key}${key === 'inquiry_actionable' ? html` title="${tAdmin('신규 접수 + 처리 중')}"` : ''}><!-- shop-nav-count:${key} --></span>`
     : '';
 }
 
-// 예약 상품은 일정·휴무·예약 설정을 같은 메뉴 아래에 두고, 주문 내역은 주문 관리에서 통합 관리한다.
-const bookingNavigationChildren: AdminNavigationChild[] = [
-  { label: '예약 현황', href: '/admin/shop/bookings/schedule', match: '/admin/shop/bookings/schedule', moduleId: 'shop' },
+const bookingProductSettings: AdminNavigationChild[] = [
   { label: '휴무일', href: '/admin/shop/bookings/closures', match: '/admin/shop/bookings/closures', moduleId: 'shop' },
   { label: '예약 설정', href: '/admin/shop/bookings/settings', match: '/admin/shop/bookings/settings', moduleId: 'shop' },
 ];
 
 function adminChildIsActive(itemId: string, child: AdminNavigationChild, activePath: string, activeSearch: URLSearchParams) {
   if (child.kind === 'section' || child.kind === 'subsection') return false;
+  if (itemId === 'forms') {
+    if (activePath.startsWith('/admin/inquiries/') && activePath !== '/admin/inquiries/settings') return child.match === '/admin/forms/submissions' && !child.status;
+    if (activePath.startsWith('/admin/forms/') && activePath.endsWith('/edit')) return child.match === '/admin/forms';
+  }
+  if (itemId === 'shop-orders' && activePath === '/admin/shop/orders/new') return child.href === '/admin/shop/orders';
+  if (itemId === 'shop-orders' && child.group === 'cancel' && activePath === '/admin/shop/refunds') return true;
+  if (itemId === 'shop-orders' && child.catalogType !== undefined) {
+    return activePath === child.match && activeSearch.get('type') === child.catalogType &&
+      !activeSearch.get('group') && activeSearch.get('status') === child.status;
+  }
   if (child.group !== undefined) return activePath === child.match && (activeSearch.get('group') ?? '') === child.group;
   if (child.boardFilter !== undefined) return activePath === child.match && (activeSearch.get('board') ?? '') === child.boardFilter;
   if (child.status !== undefined) return activePath === child.match && (activeSearch.get('status') ?? '') === child.status;
@@ -204,10 +215,10 @@ function adminChildIsActive(itemId: string, child: AdminNavigationChild, activeP
     if (type !== child.catalogType) return false;
     return activePath === child.match || (child.match === '/admin/shop' && activePath.startsWith('/admin/shop/products/') && activePath !== '/admin/shop/products/new');
   }
-  if ((itemId === 'shop' || itemId === 'shop-products') && child.match === '/admin/shop') {
+  if (itemId === 'shop' && child.match === '/admin/shop') {
     return activePath === '/admin/shop' || activePath.startsWith('/admin/shop/products/');
   }
-  if ((itemId === 'lms' || itemId === 'lms-operations') && child.match === '/admin/lms') {
+  if (itemId === 'lms' && child.match === '/admin/lms') {
     return activePath === '/admin/lms' || activePath.startsWith('/admin/lms/courses/') || activePath === '/admin/lms/video-settings';
   }
   if (child.exact) return activePath === child.match && !activeSearch.get('status') && !activeSearch.get('group');
@@ -234,22 +245,43 @@ function adminSubnav(children: AdminNavigationChild[], selectedChild?: AdminNavi
   }).join(''));
 }
 
-function adminNavigationForRender(useCourseCatalog: boolean, boardLinks: AdminNavigationChild[], enabledIds: ReadonlySet<string>, permissions?: { manageShop?: boolean; manageCourses?: boolean; addOrder?: boolean; productMenuTypes?: readonly string[] }) {
+type NavigationOptions = { formLinks?: AdminNavigationChild[]; manageForms?: boolean; manageShop?: boolean; manageCourses?: boolean; addOrder?: boolean; productMenuTypes?: readonly string[]; menuOrder?: readonly string[] };
+
+function navigationSections(useCourseCatalog: boolean, boardLinks: AdminNavigationChild[], enabledIds: ReadonlySet<string>, permissions?: NavigationOptions) {
   const shop = adminNavigation.find(item => item.id === 'shop');
   const lms = adminNavigation.find(item => item.id === 'lms');
-  const grouped: Record<'products' | 'orders' | 'settings', AdminNavigationChild[]> = { products: [], orders: [], settings: [] };
-  const sections: Record<string, keyof typeof grouped> = { '상품 관리': 'products', '주문 관리': 'orders', '쇼핑몰 설정': 'settings' };
+  const grouped: Record<'products' | 'settings', AdminNavigationChild[]> = { products: [], settings: [] };
+  const sections: Record<string, keyof typeof grouped> = { '상품 관리': 'products', '쇼핑몰 설정': 'settings' };
   let group: keyof typeof grouped | undefined;
   for (const child of shop?.children ?? []) {
     if (child.kind === 'section') { group = sections[child.label]; continue; }
     if (!group || child.kind === 'subsection' || child.label === '요청 처리') continue;
-    if (child.href === '/admin/shop/orders/new' && permissions?.addOrder === false) continue;
-    grouped[group].push({ ...child, nested: false, label: child.href === '/admin/shop/orders/new' ? '주문 추가' : child.label });
+    grouped[group].push({ ...child, nested: false });
   }
-  const orderMenu: AdminNavigationItem = {
-    id: 'shop-orders', label: '주문 관리', href: '/admin/shop/orders', match: '/admin/shop/orders', moduleId: 'shop', children: grouped.orders,
-  };
-  const products: AdminNavigationItem[] = configurableProductMenus.filter(kind => (permissions?.productMenuTypes ?? defaultProductMenuTypes).includes(kind.key)).map(kind => {
+  const types = permissions?.productMenuTypes ?? defaultProductMenuTypes;
+  const productKinds = configurableProductMenus.filter(kind => types.includes(kind.key))
+    .sort((a, b) => Number(b.key === 'booking') - Number(a.key === 'booking'));
+  if (!types.includes('physical')) {
+    grouped.settings = grouped.settings.filter(child => child.href !== '/admin/shop/shipping');
+  }
+  const orderLinks: AdminNavigationChild[] = [
+    { label: '전체 주문', href: '/admin/shop/orders', match: '/admin/shop/orders', moduleId: 'shop', exact: true, countKey: 'all' },
+    { label: '입금 대기', href: '/admin/shop/orders?status=pending_payment', match: '/admin/shop/orders', moduleId: 'shop', status: 'pending_payment', countKey: 'pending_payment' },
+    { label: '결제 완료', href: '/admin/shop/orders?status=paid', match: '/admin/shop/orders', moduleId: 'shop', status: 'paid', countKey: 'paid', countTone: 'progress' },
+    { label: '취소·환불', href: '/admin/shop/orders?group=cancel', match: '/admin/shop/orders', moduleId: 'shop', group: 'cancel', countKey: 'cancel_refund_pending', countTone: 'danger' },
+  ];
+  if (types.includes('booking')) {
+    orderLinks.push({ label: '예약 현황', href: '/admin/shop/bookings/schedule', match: '/admin/shop/bookings/schedule', moduleId: 'shop' });
+  }
+  for (const [type,status,label] of orderShortcuts) {
+    if (type === 'vod' ? !useCourseCatalog : !types.includes(type)) continue;
+    const params = new URLSearchParams({type,status});
+    orderLinks.push({label,href:'/admin/shop/orders?'+params,match:'/admin/shop/orders',moduleId:'shop',catalogType:type,status});
+  }
+  const sales: AdminNavigationItem[] = [{
+    id: 'shop-orders', label: '주문 관리', href: '/admin/shop/orders', match: '/admin/shop/orders', moduleId: 'shop', children: orderLinks,
+  }];
+  for (const kind of productKinds) {
     const list = productCatalogHref(kind.key);
     const create = productRegistrationHref(kind.key);
     const canCreate = permissions?.manageShop !== false;
@@ -258,39 +290,37 @@ function adminNavigationForRender(useCourseCatalog: boolean, boardLinks: AdminNa
       ...(canCreate ? [{ label: kind.label + ' 등록', href: create, match: new URL(create, 'https://admin.local').pathname, moduleId: 'shop', catalogType: kind.key }] : []),
       { label: '카테고리', href: productCategoriesHref(kind.key), match: '/admin/shop/categories', moduleId: 'shop', catalogType: kind.key },
       ...(kind.key === 'physical' ? grouped.products.filter(child => ['/admin/shop/variants','/admin/shop/inventory'].includes(child.href)) : []),
-      ...(kind.key === 'booking' ? bookingNavigationChildren : []),
+      ...(kind.key === 'booking' ? bookingProductSettings : []),
     ];
-    return { id: 'shop-' + kind.key, label: kind.label, href: list, match: '/admin/shop', moduleId: 'shop', children };
-  });
-  const learning: AdminNavigationItem[] = lms ? [{
-    ...lms, id: 'lms-operations', label: '강의 관리', href: '/admin/lms/learning', match: '/admin/lms/learning', dividerBefore: false,
-    children: [
-      ...(useCourseCatalog ? [
-        { label: '강의 목록', href: productCatalogHref('vod'), match: '/admin/shop', moduleId: 'lms', catalogType: 'vod' },
-        ...(permissions?.manageShop !== false && permissions?.manageCourses !== false ? [
-          { label: '강의 등록', href: productRegistrationHref('vod'), match: '/admin/lms/courses/new', moduleId: 'lms', catalogType: 'vod' },
-        ] : []),
+    sales.push({
+      id: 'product-' + kind.key, label: kind.label, href: list,
+      match: list, moduleId: 'shop', children,
+    });
+  }
+  const canCreateCourse = permissions?.manageCourses !== false && (!useCourseCatalog || permissions?.manageShop !== false);
+  if (useCourseCatalog) {
+    sales.push({
+      id: 'product-vod', label: '강의 상품', href: courseCatalogHref, match: '/admin/lms', moduleId: 'lms',
+      children: [
+        { label: '강의 목록', href: courseCatalogHref, match: '/admin/shop', moduleId: 'lms', catalogType: 'vod' },
+        ...(canCreateCourse ? [{ label: '강의 등록', href: productRegistrationHref('vod'), match: '/admin/lms/courses/new', moduleId: 'lms', catalogType: 'vod' }] : []),
         { label: '수강권 목록', href: coursePassListHref, match: coursePassListHref, moduleId: 'lms', exact: true },
-        ...(permissions?.manageShop !== false && permissions?.manageCourses !== false ? [
-          { label: '수강권 등록', href: coursePassHref(), match: coursePassHref(), moduleId: 'lms' },
-        ] : []),
-      ] : []),
-      ...(!useCourseCatalog ? [
-        { label: '강의 목록', href: '/admin/lms', match: '/admin/lms', moduleId: 'lms' },
-        ...(permissions?.manageCourses === false ? [] : [{ label: '강의 등록', href: '/admin/lms/courses/new', match: '/admin/lms/courses/new', moduleId: 'lms' }]),
-      ] : []),
-      ...(useCourseCatalog ? [{ label: '카테고리', href: productCategoriesHref('vod'), match: '/admin/shop/categories', moduleId: 'shop', catalogType: 'vod' }] : []),
-      { label: '수강생 관리', href: '/admin/lms/learning', match: '/admin/lms/learning', moduleId: 'lms' },
-    ],
-  }] : [];
+        ...(canCreateCourse ? [{ label: '수강권 등록', href: coursePassHref(), match: coursePassHref(), moduleId: 'lms' }] : []),
+        { label: '카테고리', href: productCategoriesHref('vod'), match: '/admin/shop/categories', moduleId: 'shop', catalogType: 'vod' },
+      ],
+    });
+  }
   const shopSettings: AdminNavigationItem = {
     id: 'shop-settings', label: '결제 설정', href: '/admin/shop/payments', match: '/admin/shop/payments', moduleId: 'shop',
-    children: [
-      ...grouped.settings.map(child => child.label === '쇼핑몰 설정' ? { ...child, label: '기본 설정' } : child),
-    ],
+    children: grouped.settings,
   };
-  const customerIds = ['users', 'forms', 'inquiries'];
-  const customerMenus = customerIds.flatMap(id => adminNavigation.filter(item => item.id === id));
+  const customerIds = ['forms', 'users'];
+  const customerMenus = customerIds.flatMap(id => adminNavigation.filter(item => item.id === id))
+    .map(item => item.id !== 'forms' ? item : {
+      ...item, children: [...(item.children ?? []), ...(permissions?.formLinks ?? [])]
+        .filter(child => child.href !== '/admin/forms/new' || permissions?.manageForms !== false),
+    });
+  customerMenus.push({ id: 'lms-students', label: '수강생 관리', href: '/admin/lms/learning', match: '/admin/lms/learning', moduleId: 'lms' });
   const remaining = adminNavigation
     .filter(item => !['shop', 'lms', ...customerIds].includes(item.id) && (item.id !== 'settings' || enabledIds.has('settings')))
     .map(item => {
@@ -301,12 +331,31 @@ function adminNavigationForRender(useCourseCatalog: boolean, boardLinks: AdminNa
       }
       return item;
     });
+  // Instructors without shop access still need a route to course content.
+  if (!useCourseCatalog && lms) {
+    remaining.push({ ...lms, label: '강의', children: [
+      { label: '강의 목록', href: '/admin/lms', match: '/admin/lms', moduleId: 'lms' },
+      ...(canCreateCourse ? [{ label: '강의 등록', href: '/admin/lms/courses/new', match: '/admin/lms/courses/new', moduleId: 'lms' }] : []),
+    ] });
+  }
   const home: AdminNavigationItem[] = [{ id: 'home', label: '운영 홈', href: '/admin/shop/dashboard', match: '/admin/shop/dashboard', moduleId: 'shop' }];
-  const groups = [home, [...products, ...learning], [orderMenu, shopSettings], customerMenus, remaining]
-    .map(items => items.filter(item => enabledIds.has(item.moduleId)))
-    .filter(items => items.length);
-  return groups.flatMap((items, groupIndex) =>
-    items.map((item, index) => ({ ...item, dividerBefore: groupIndex > 0 && index === 0 })));
+  const menuSections = [
+    { id: 'group-home', label: '', items: home },
+    { id: 'group-sales', label: '판매 관리', items: sales },
+    { id: 'group-customers', label: '고객 관리', items: customerMenus },
+    { id: 'group-content', label: '콘텐츠 관리', items: remaining.filter(item => item.id !== 'settings') },
+    { id: 'group-settings', label: '환경 설정', items: [shopSettings, ...remaining.filter(item => item.id === 'settings')] },
+  ];
+  const order = (permissions?.menuOrder ?? []).flatMap(id => id === 'shop-products'
+    ? productKinds.map(kind => 'product-' + kind.key) : [id]);
+  return inDisplayOrder(menuSections, order).map(section => ({
+    ...section, items: inDisplayOrder(section.items.filter(item => enabledIds.has(item.moduleId)), order),
+  })).filter(section => section.items.length);
+}
+
+function adminNavigationForRender(useCourseCatalog: boolean, boardLinks: AdminNavigationChild[], enabledIds: ReadonlySet<string>, permissions?: NavigationOptions) {
+  return navigationSections(useCourseCatalog, boardLinks, enabledIds, permissions).flatMap(section =>
+    section.items.map((item, index) => ({ ...item, sectionTitle: index === 0 ? section.label : '' })));
 }
 
 
@@ -349,10 +398,11 @@ function adminNavigationMarkup(
     const submenuId = `admin-subnav-${item.id}`;
     const parentCount = item.id === 'shop-orders'
       ? adminNavCount('actionable', 'danger')
-      : item.id === 'inquiries'
+      : item.id === 'forms'
         ? adminNavCount('inquiry_actionable', 'danger')
         : '';
-    return String(html`<div class="admin-nav-group ${item.dividerBefore ? 'divider-before' : ''} ${open ? 'is-open' : ''}" data-admin-nav-group data-module-id=${item.moduleId}>${item.children?.length ? html`<button class="admin-nav-parent admin-nav-toggle ${activeItem ? 'is-active' : ''}" type="button" data-admin-nav-toggle data-module-id=${item.moduleId} aria-expanded=${open ? 'true' : 'false'} aria-controls=${submenuId}>${adminNavIcon(item.id)}<span>${tAdmin(item.label)}</span>${parentCount}<span class="admin-nav-chevron-wrap">${adminChevron()}</span></button>` : html`<a class="admin-nav-parent ${activeItem ? 'is-active' : ''}" data-admin-nav-link data-module-id=${item.moduleId} href=${item.href} aria-current=${activeItem ? 'page' : undefined}>${adminNavIcon(item.id)}<span>${tAdmin(item.label)}</span></a>`}${item.children?.length ? html`<div class="admin-subnav" id=${submenuId} data-admin-subnav>${adminSubnav(item.children, selected?.item === item ? selected.child : undefined)}${item.id === 'posts' ? html`<!-- admin-board-post-links -->` : ''}</div>` : ''}</div>`);
+    const heading = item.sectionTitle ? html`<h2 class="admin-nav-section-title">${tAdmin(item.sectionTitle)}</h2>` : '';
+    return String(html`${heading}<div class="admin-nav-group ${open ? 'is-open' : ''}" data-admin-nav-group data-module-id=${item.moduleId}>${item.children?.length ? html`<button class="admin-nav-parent admin-nav-toggle ${activeItem ? 'is-active' : ''}" type="button" data-admin-nav-toggle data-module-id=${item.moduleId} aria-expanded=${open ? 'true' : 'false'} aria-controls=${submenuId}>${adminNavIcon(item.id)}<span>${tAdmin(item.label)}</span>${parentCount}<span class="admin-nav-chevron-wrap">${adminChevron()}</span></button>` : html`<a class="admin-nav-parent ${activeItem ? 'is-active' : ''}" data-admin-nav-link data-module-id=${item.moduleId} href=${item.href} aria-current=${activeItem ? 'page' : undefined}>${adminNavIcon(item.id)}<span>${tAdmin(item.label)}</span></a>`}${item.children?.length ? html`<div class="admin-subnav" id=${submenuId} data-admin-subnav>${adminSubnav(item.children, selected?.item === item ? selected.child : undefined)}${item.id === 'posts' ? html`<!-- admin-board-post-links -->` : ''}</div>` : ''}</div>`);
   }).join(''));
 }
 
@@ -391,7 +441,7 @@ function legacyAdminLayout(title: string, body: ReturnType<typeof html>, active:
   return html`<!doctype html><html lang="${adminLocale()}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${title} | ${siteConfig.adminTitle}</title><link rel="stylesheet" href="/assets/site.css?v=20260921-6"/><script src="/assets/site.js?v=20260921-6" defer></script></head><body class="admin-body"><a class="skip" href="#admin-main">본문 바로가기</a><div class="admin-nav-backdrop" data-admin-nav-backdrop></div><div class="admin-shell"><aside class="admin-side" data-admin-side><div class="admin-side-head"><a class="admin-brand" href="/admin" aria-label="${siteConfig.adminTitle + " " + tAdmin('홈')}">${adminBrand()}</a><button class="admin-side-close" type="button" data-admin-nav-close aria-label="메뉴 닫기">${adminCloseIcon()}</button></div><nav class="admin-nav" aria-label="관리자 메뉴">${adminNavigation.filter(visible).map(item => { const activeItem = isActive(item.id, item.match); const open = Boolean(item.children?.length && activeItem); const submenuId = `admin-subnav-${item.id}`; const childActive = (child: { match: string }) => (child.match === '/admin/boards' ? activePath === child.match : activePath === child.match || activePath.startsWith(`${child.match}/`)) || (item.id === 'boards' && (activePath === '/admin/cases' || activePath.startsWith('/admin/content'))); return html`<div class="admin-nav-group ${item.dividerBefore ? 'divider-before' : ''} ${open ? 'is-open' : ''}" data-admin-nav-group data-module-id=${item.moduleId}>${item.children?.length ? html`<button class="admin-nav-parent admin-nav-toggle ${activeItem ? 'is-active' : ''}" type="button" data-admin-nav-toggle data-module-id=${item.moduleId} aria-expanded=${open ? 'true' : 'false'} aria-controls=${submenuId}>${adminNavIcon(item.id)}<span>${tAdmin(item.label)}</span><span class="admin-nav-chevron-wrap">${adminChevron()}</span></button>` : html`<a class="admin-nav-parent ${activeItem ? 'is-active' : ''}" data-admin-nav-link data-module-id=${item.moduleId} href=${item.href} aria-current=${activeItem ? 'page' : undefined}>${adminNavIcon(item.id)}<span>${tAdmin(item.label)}</span></a>`}${item.children?.length ? html`<div class="admin-subnav" id=${submenuId} data-admin-subnav>${item.children.map(child => html`<a data-admin-nav-link data-module-id=${child.moduleId} class="admin-subnav-link ${childActive(child) ? 'is-active' : ''}" href=${child.href} aria-current=${childActive(child) ? 'page' : undefined}>${tAdmin(child.label)}</a>`)}</div>` : ''}</div>`; })}</nav><a class="admin-site-link" href="/" target="_blank" rel="noopener"><span>사이트 보기</span>${adminExternalIcon()}</a></aside><main class="admin-main" id="admin-main"><div class="admin-top"><div class="admin-top-title"><button class="admin-menu-button" type="button" data-admin-nav-open aria-label="관리자 메뉴 열기">${adminMenuIcon()}</button><span class="admin-top-context">${siteConfig.adminTitle}</span></div><div class="admin-top-actions"><a class="button ghost small" href="/" target="_blank" rel="noopener">사이트 보기</a><button class="button ghost small" type="button" data-admin-logout>로그아웃</button></div></div>${body}</main></div></body></html>`;
 }
 
-export function renderAdminNavigation(active: string, enabledIds: ReadonlySet<string>, request?: { boards: ReadonlyArray<{ slug: string; name: string }>; manageShop?: boolean; manageCourses?: boolean; addOrder?: boolean; productMenuTypes?: readonly string[] }) {
+export function renderAdminNavigation(active: string, enabledIds: ReadonlySet<string>, request?: NavigationOptions & { boards: ReadonlyArray<{ slug: string; name: string }> }) {
   const useCourseCatalog = enabledIds.has('shop') && enabledIds.has('lms');
   const boardLinks = (request?.boards ?? []).map(board => {
     const href = '/admin/posts?board=' + encodeURIComponent(board.slug);
@@ -411,7 +461,17 @@ export function renderAdminNavigation(active: string, enabledIds: ReadonlySet<st
     if (id === 'boards' && (activePath === '/admin/cases' || activePath.startsWith('/admin/content') || activePath.startsWith('/admin/comments'))) return true;
     return activePath === match || activePath.startsWith(`${match}/`);
   };
-  return html`<nav class="admin-nav" aria-label="관리자 메뉴"${request ? html` data-admin-server-navigation` : ''}>${adminNavigationMarkup(adminNavigationForRender(useCourseCatalog, boardLinks, enabledIds, request), activePath, activeUrl.searchParams, enabledIds, isActive)}</nav>`;
+  const items = adminNavigationForRender(useCourseCatalog, boardLinks, enabledIds, request);
+  if (activePath === '/admin/shop/orders') {
+    const type = activeUrl.searchParams.get('type');
+    const enabled = type === 'vod' ? useCourseCatalog : type && (request?.productMenuTypes ?? defaultProductMenuTypes).includes(type);
+    if (type && enabled) {
+      const orders = items.find(item => item.id === 'shop-orders');
+      if (orders) orders.children = orders.children?.map(child =>
+        !child.catalogType && (child.status || child.group) ? { ...child, href: child.href + '&type=' + encodeURIComponent(type) } : child);
+    }
+  }
+  return html`<nav class="admin-nav" aria-label="관리자 메뉴"${request ? html` data-admin-server-navigation` : ''}>${adminNavigationMarkup(items, activePath, activeUrl.searchParams, enabledIds, isActive)}</nav>`;
 }
 
 function unifiedAdminLayout(title: string, body: ReturnType<typeof html>, active: string, enabledIds: ReadonlySet<string>) {
@@ -485,21 +545,17 @@ export function adminOnboardingPage(enabledIds: ReadonlySet<string>, displayName
   return adminLayout(tAdmin('첫 설정'), html`<div class="admin-page admin-onboarding-page"><div class="admin-page-heading"><div><p class="eyebrow">첫 설정</p><h2>관리자 첫 설정</h2><p class="muted">${displayName || tAdmin('관리자')}님, 운영에 필요한 정보와 기능을 확인해 주세요.</p></div></div><section class="panel editor-panel admin-onboarding-panel"><form class="admin-onboarding-form" data-admin-onboarding><input type="hidden" name="returnTo" value="${returnTo}"/><div class="field admin-onboarding-profile"><label for="onboarding-display-name">관리자 표시 이름</label><input id="onboarding-display-name" name="displayName" value="${displayName}" maxlength="80" required /></div>${canConfigure ? html`<section class="admin-onboarding-features" aria-labelledby="onboarding-features-title"><div class="admin-onboarding-section-heading"><h3 id="onboarding-features-title">사용할 기능</h3><p>운영할 메뉴만 켜두면 관리자 화면을 더 단순하게 사용할 수 있습니다.</p></div><div class="module-check-grid">${selectable.map((module) => adminModuleToggle('modules', enabledIds.has(module.id), tAdmin(module.label), tAdmin(module.description), module.id))}</div><p class="admin-onboarding-note">쇼핑몰은 미디어, 강의는 회원 기능이 함께 필요합니다. 기능을 끄면 관련 화면과 API도 함께 비활성화됩니다.</p></section>` : ''}<div class="form-actions"><button class="button" type="submit">설정 완료</button><div class="form-message" data-form-message role="status"></div></div></form></section></div>`,'/admin/onboarding', enabledIds);
 }
 
-export function adminDashboardPage(counts: Record<string, number>, recent: InquiryListRow[], contentCounts: Record<string, number> = {}, enabledIds: ReadonlySet<string> = new Set(siteConfig.modules), boards: Array<Pick<BoardRow,'slug'|'name'|'description'>> = []) {
-  const inquiryEnabled = enabledIds.has('inquiries');
+export function adminDashboardPage(counts: Record<string, number>, recent: ReturnType<typeof html>, contentCounts: Record<string, number> = {}, enabledIds: ReadonlySet<string> = new Set(siteConfig.modules), boards: Array<Pick<BoardRow,'slug'|'name'|'description'>> = []) {
+  const inquiryEnabled = enabledIds.has('forms');
   const contentEnabled = enabledIds.has('posts');
   const shopEnabled = enabledIds.has('shop');
   const openCount = (counts.received ?? 0) + (counts.reviewing ?? 0);
-  const inquiryStats: Array<[InquiryStatus, string]> = [
-    ['received', '새로 접수된 문의'],
-    ['reviewing', '검토 중인 문의'],
-    ['replied', '답변 완료 문의'],
-    ['closed', '종결된 문의'],
-  ];
+  const inquiryStats = Object.entries({ received:'신규', reviewing:'처리 중', completed:'처리 완료', replied:'답변 완료', closed:'종결', cancelled:'취소' })
+    .filter(([key]) => ['received','reviewing'].includes(key) || counts[key]);
   const welcome = shopEnabled
     ? html`<section class="admin-welcome"><div><p class="eyebrow">판매 운영</p><h2>처리할 주문과 환불을 확인하세요.</h2><p>결제, 상품 준비, 배송과 재고 상태를 한눈에 확인할 수 있습니다.</p></div><div class="admin-welcome-actions"><a class="button" href="/admin/shop/orders">주문 관리 <span class="button-count">${counts.shopPending ?? 0}</span></a><a class="button secondary" href="/admin/shop">상품 관리</a></div></section>`
     : inquiryEnabled
-      ? html`<section class="admin-welcome"><div><p class="eyebrow">오늘 할 일</p><h2>처리할 문의부터 확인하세요.</h2><p>문의 상태를 먼저 정리한 뒤 공개 콘텐츠를 관리할 수 있습니다.</p></div><div class="admin-welcome-actions"><a class="button" href="/admin/inquiries">처리할 문의 보기 <span class="button-count">${openCount}</span></a>${contentEnabled ? html`<a class="button secondary" href="/admin/boards">게시판 관리</a>` : ''}</div></section>`
+      ? html`<section class="admin-welcome"><div><p class="eyebrow">오늘 할 일</p><h2>새 제출 내역을 확인하세요.</h2><p>접수된 내용을 확인하고 답변과 처리 상태를 관리하세요.</p></div><div class="admin-welcome-actions"><a class="button" href="/admin/forms/submissions">제출 내역 보기 <span class="button-count">${openCount}</span></a>${contentEnabled ? html`<a class="button secondary" href="/admin/boards">게시판 관리</a>` : ''}</div></section>`
       : contentEnabled
         ? html`<section class="admin-welcome"><div><h2>콘텐츠 관리</h2><p>게시글과 자료를 정리하고 홈페이지에 게시하세요.</p></div><div class="admin-welcome-actions"><a class="button" href="/admin/boards">게시물 관리</a><a class="button secondary" href="/" target="_blank" rel="noopener">홈페이지 보기</a></div></section>`
         : html`<section class="admin-welcome"><div><h2>사용할 기능을 구성해 주세요.</h2><p>기능 구성에서 필요한 모듈만 켜고 운영할 수 있습니다.</p></div><div class="admin-welcome-actions"><a class="button" href="/admin/modules">기능 구성</a></div></section>`;
@@ -519,10 +575,10 @@ export function adminDashboardPage(counts: Record<string, number>, recent: Inqui
       </div>
     </section>` : '';
   const inquirySection = inquiryEnabled ? html`
-    <section class="dashboard-priority" aria-labelledby="dashboard-priority-title"><div class="dashboard-section-heading"><div><p class="eyebrow">문의 처리</p><h2 id="dashboard-priority-title">문의 상태</h2></div><a class="text-link" href="/admin/inquiries">상태별 보기</a></div><div class="stats dashboard-status-stats">${inquiryStats.map(([status, hint]) => html`<a class="stat stat-link" href=${`/admin/inquiries?status=${status}`}><span class="stat-label">${tAdmin(statusLabels[status])}</span><strong>${counts[status] ?? 0}</strong><small>${tAdmin(hint)}</small></a>`)}</div></section>` : '';
+    <section class="dashboard-priority" aria-labelledby="dashboard-priority-title"><div class="dashboard-section-heading"><div><p class="eyebrow">폼 관리</p><h2 id="dashboard-priority-title">처리 상태</h2></div><a class="text-link" href="/admin/forms/submissions">상태별 보기</a></div><div class="stats dashboard-status-stats">${inquiryStats.map(([status, label]) => html`<a class="stat stat-link" href=${`/admin/forms/submissions?status=${status}`}><span class="stat-label">${tAdmin(label)}</span><strong>${counts[status] ?? 0}</strong></a>`)}</div></section>` : '';
   const detailPanels = inquiryEnabled || contentEnabled ? html`
     <div class="admin-dashboard-grid">
-      ${inquiryEnabled ? html`<section class="panel dashboard-recent-panel"><div class="panel-heading"><div><p class="eyebrow">최근 변화</p><h2>최근 문의</h2></div><a class="text-link" href="/admin/inquiries">모두 보기</a></div>${adminInquiryTable(recent)}</section>` : ''}
+      ${inquiryEnabled ? html`<section class="panel dashboard-recent-panel"><div class="panel-heading"><div><p class="eyebrow">최근 변화</p><h2>최근 제출 내역</h2></div><a class="text-link" href="/admin/forms/submissions">모두 보기</a></div>${recent}</section>` : ''}
       ${contentEnabled ? html`<section class="panel dashboard-content-panel"><div class="panel-heading"><div><p class="eyebrow">공개 콘텐츠</p><h2>콘텐츠 현황</h2></div><a class="text-link" href="/admin/boards">콘텐츠 관리</a></div><div class="content-metrics"><a class="content-metric" href="/admin/boards"><span class="content-metric-name">게시글</span><span class="content-metric-total"><small>전체</small><strong>${contentCounts.posts ?? 0}</strong></span><span class="content-metric-published"><small>공개</small><b>${contentCounts.publishedPosts ?? 0}</b></span></a><a class="content-metric" href="/admin/boards"><span class="content-metric-name">오늘 작성</span><span class="content-metric-total"><small>게시글</small><strong>${counts.newPosts ?? 0}</strong></span></a></div></section>` : ''}
     </div>` : '';
   const boardShortcuts = contentEnabled && boards.length ? html`<section class="admin-board-shortcuts" aria-label="게시판 바로가기">${boards.map(board => html`<a href=${`/admin/boards/${encodeURIComponent(board.slug)}`}><span><strong>${board.name}</strong><small>${board.description}</small></span><span aria-hidden="true">↗</span></a>`)}</section>` : '';
@@ -530,48 +586,43 @@ export function adminDashboardPage(counts: Record<string, number>, recent: Inqui
 }
 type ListOptions = { page?: number; total?: number; pageSize?: number; search?: string; filter?: string; mediaType?: string; mediaUsage?: string; mediaUploadOpen?: boolean; mediaPolicy?: MediaPolicy; commentsBoard?: string; commentsBoards?: Array<{ slug: string; name: string }>; enabledModuleIds?: ReadonlySet<string>; canManagePosts?: boolean; canManageStatus?: boolean; canPublish?: boolean };
 
-export function adminInquiriesPage(items: InquiryListRow[], filter = '', search = '', options: ListOptions = {}) {
-  const page = options.page ?? 1;
-  const total = options.total ?? items.length;
-  const pageSize = options.pageSize ?? 20;
-  return adminLayout(tAdmin('문의 관리'), html`${adminListHeading(tAdmin('문의 관리'), tAdmin('고객 문의를 확인하고 답변과 처리 상태를 관리합니다.'), total)}<section class="panel admin-list-panel"><div class="filter-chips"><a class="${`filter-chip ${!filter ? 'active' : ''}`}" href="/admin/inquiries">전체</a>${(Object.entries(statusLabels) as [InquiryStatus, string][]).map(([value, label]) => html`<a class="${`filter-chip ${filter === value ? 'active' : ''}`}" href=${`/admin/inquiries?status=${value}`}>${tAdmin(label)}</a>`)}</div>${adminListFilters('/admin/inquiries', adminSearchField('inquiry-search', search, tAdmin('제목 또는 접수번호로 검색'), tAdmin('문의 검색')), html`${filter ? html`<input type="hidden" name="status" value="${filter}"/>` : ''}`, search || filter ? '/admin/inquiries' : '')}${adminInquiryTable(items, options.canManageStatus, Boolean(filter || search))}${pagination('/admin/inquiries', { page, total, pageSize, q: search, status: filter })}</section>`,'/admin/inquiries');
-}
-
-function adminInquiryTable(items: InquiryListRow[], canManageStatus = false, narrowed = false) {
-  return items.length ? html`<div class="admin-table-wrap"><table class="admin-table admin-inquiry-table"><thead><tr><th class="admin-title-cell">문의</th><th>분류</th><th>상태</th><th>접수일</th><th><span class="skip">동작</span></th></tr></thead><tbody>${items.map(item => html`<tr><td data-label="문의" class="admin-title-cell"><a class="table-title" href=${`/admin/inquiries/${item.id}`}><span class="code-small">${item.public_code}</span><strong>${item.subject}</strong></a></td><td data-label="분류">${tAdmin(categoryLabels[item.category] ?? item.category)}</td><td data-label="상태">${adminListStatus(item.status, item.subject, statusLabels, canManageStatus ? '/api/admin/inquiries/' + encodeURIComponent(item.id) + '/status' : '', { method: 'POST', tone: item.status === 'closed' ? 'on' : 'pending' })}</td><td data-label="접수일">${adminTime(item.created_at)}</td><td data-label="동작"><a class="table-action" href=${`/admin/inquiries/${item.id}`}>열기</a></td></tr>`)}</tbody></table></div>` : html`<div class="empty admin-empty">${narrowed ? html`<strong>${tAdmin('검색 조건에 맞는 문의가 없습니다.')}</strong><a class="button ghost small" href="/admin/inquiries">전체 문의 보기</a>` : html`<strong>${tAdmin('아직 접수된 문의가 없습니다.')}</strong><p>새 문의가 접수되면 이곳에서 바로 확인할 수 있습니다.</p>`}</div>`;
-}
 
 export function adminInquirySettingsPage(settings: Record<string, string>) {
   const passwordConfigured = settings.smtp_password_configured === '1';
   const emailEnabled = settings.inquiry_email_enabled === '1';
-  return adminLayout(tAdmin('문의 설정'), html`<div class="admin-page-heading"><div><h2>문의 설정</h2><p class="muted">새 상담문의가 접수되면 지정한 이메일로 알림을 보냅니다.</p></div></div><section class="panel editor-panel inquiry-settings-panel"><form data-inquiry-email-settings><section class="settings-section"><div class="settings-section-heading"><div><h3>이메일 알림</h3><p class="muted">알림을 켠 뒤 수신 주소와 메일 연결을 설정합니다.</p></div></div>${adminToggle('inquiry_email_enabled', emailEnabled, tAdmin('새 문의 이메일 알림 사용'))}<p class="settings-state-note ${emailEnabled ? 'is-enabled' : ''}" data-inquiry-email-state role="status">${emailEnabled ? tAdmin('새 문의 알림이 켜져 있습니다.') : tAdmin('현재 꺼져 있습니다. 필요한 경우 토글을 켜고 SMTP 세부 설정을 펼쳐 주세요.')}</p><div class="field"><label for="inquiry-notification-email">알림 수신 이메일</label><input id="inquiry-notification-email" name="inquiry_notification_email" type="text" value="${settings.inquiry_notification_email ?? ''}" placeholder="office@example.com" /><small>여러 주소는 쉼표나 줄바꿈으로 구분합니다.</small></div><div class="field"><label for="inquiry-subject-prefix">메일 제목 앞머리</label><input id="inquiry-subject-prefix" name="inquiry_subject_prefix" value="${settings.inquiry_subject_prefix ?? ''}" maxlength="100" placeholder="[새 문의]" /></div></section><details class="settings-section admin-conditional-settings" data-inquiry-smtp-details${emailEnabled ? html` open` : ''}><summary><span><strong>SMTP 연결 세부 설정</strong><small data-inquiry-smtp-summary>${emailEnabled ? tAdmin('알림을 보내는 데 필요한 연결 정보') : tAdmin('이메일 알림을 켜면 설정할 수 있습니다.')}</small></span><span class="settings-summary-action">${emailEnabled ? tAdmin('접기') : tAdmin('펼치기')}</span></summary><div class="settings-section-content"><div class="field"><label for="smtp-host">SMTP 서버</label><input id="smtp-host" name="smtp_host" value="${settings.smtp_host ?? ''}" maxlength="253" placeholder="smtp.example.com" autocomplete="off" /></div><div class="field"><label for="smtp-port">SMTP 포트</label><select id="smtp-port" name="smtp_port"><option value="465"${settings.smtp_port === '465' ? html` selected` : ''}>465 · SSL</option><option value="587"${settings.smtp_port === '587' || !settings.smtp_port ? html` selected` : ''}>587 · STARTTLS</option><option value="2525"${settings.smtp_port === '2525' ? html` selected` : ''}>2525 · STARTTLS</option></select><small>Worker 환경에서는 SMTP 25번 포트를 사용할 수 없습니다.</small></div><div class="field"><label for="smtp-security">보안 방식</label><select id="smtp-security" name="smtp_security"><option value="ssl"${settings.smtp_security === 'ssl' ? html` selected` : ''}>SSL</option><option value="starttls"${settings.smtp_security !== 'ssl' ? html` selected` : ''}>STARTTLS</option></select></div><div class="field"><label for="smtp-username">SMTP 사용자명</label><input id="smtp-username" name="smtp_username" value="${settings.smtp_username ?? ''}" autocomplete="username" /></div><div class="field"><label for="smtp-password">SMTP 비밀번호</label><input id="smtp-password" name="smtp_password" type="password" placeholder="${passwordConfigured ? tAdmin('저장된 비밀번호 유지 · 변경 시 새로 입력') : tAdmin('SMTP 비밀번호')}" autocomplete="new-password" /><small>${passwordConfigured ? tAdmin('비밀번호는 다시 표시하지 않습니다.') : tAdmin('저장 시 암호화됩니다.')}</small></div>${passwordConfigured ? html`<div class="field">${adminToggle('smtp_password_clear', false, tAdmin('저장된 SMTP 비밀번호 삭제'))}</div>` : ''}<div class="field"><label for="smtp-from-email">보내는 이메일</label><input id="smtp-from-email" name="smtp_from_email" type="email" value="${settings.smtp_from_email ?? ''}" placeholder="no-reply@example.com" /></div><div class="field"><label for="smtp-from-name">보내는 이름</label><input id="smtp-from-name" name="smtp_from_name" value="${settings.smtp_from_name ?? ''}" maxlength="100" placeholder="회사 또는 서비스 이름" /></div><p class="notice compact-notice">SMTP 연결 테스트는 메일을 발송하지 않고 서버 연결과 인증만 확인합니다.</p></div></details><div class="form-actions"><button class="button" type="submit">변경사항 저장</button><button class="button ghost" type="button" data-inquiry-smtp-test>SMTP 연결 테스트</button><div class="form-message" data-form-message></div></div></form></section>`,'/admin/inquiries');
+  return adminLayout(tAdmin('알림 설정'), html`<div class="admin-page-heading"><div><h2>알림 설정</h2><p class="muted">이메일 알림을 켠 폼의 새 제출을 받습니다. 사이트에서 별도로 보내는 알림은 기존 설정을 따릅니다.</p></div></div><section class="panel editor-panel inquiry-settings-panel"><form data-inquiry-email-settings><section class="settings-section"><div class="settings-section-heading"><div><h3>이메일 알림</h3><p class="muted">알림을 켠 뒤 수신 주소와 메일 연결을 설정합니다.</p></div></div>${adminToggle('inquiry_email_enabled', emailEnabled, tAdmin('새 제출 이메일 알림 사용'))}<p class="settings-state-note ${emailEnabled ? 'is-enabled' : ''}" data-inquiry-email-state role="status">${emailEnabled ? tAdmin('새 제출 알림이 켜져 있습니다.') : tAdmin('현재 꺼져 있습니다. 필요한 경우 토글을 켜고 SMTP 세부 설정을 펼쳐 주세요.')}</p><div class="field"><label for="inquiry-notification-email">알림 수신 이메일</label><input id="inquiry-notification-email" name="inquiry_notification_email" type="text" value="${settings.inquiry_notification_email ?? ''}" placeholder="office@example.com" /><small>여러 주소는 쉼표나 줄바꿈으로 구분합니다.</small></div><div class="field"><label for="inquiry-subject-prefix">메일 제목 앞머리</label><input id="inquiry-subject-prefix" name="inquiry_subject_prefix" value="${settings.inquiry_subject_prefix ?? ''}" maxlength="100" placeholder="[새 문의]" /></div></section><details class="settings-section admin-conditional-settings" data-inquiry-smtp-details${emailEnabled ? html` open` : ''}><summary><span><strong>SMTP 연결 세부 설정</strong><small data-inquiry-smtp-summary>${emailEnabled ? tAdmin('알림을 보내는 데 필요한 연결 정보') : tAdmin('이메일 알림을 켜면 설정할 수 있습니다.')}</small></span><span class="settings-summary-action">${emailEnabled ? tAdmin('접기') : tAdmin('펼치기')}</span></summary><div class="settings-section-content"><div class="field"><label for="smtp-host">SMTP 서버</label><input id="smtp-host" name="smtp_host" value="${settings.smtp_host ?? ''}" maxlength="253" placeholder="smtp.example.com" autocomplete="off" /></div><div class="field"><label for="smtp-port">SMTP 포트</label><select id="smtp-port" name="smtp_port"><option value="465"${settings.smtp_port === '465' ? html` selected` : ''}>465 · SSL</option><option value="587"${settings.smtp_port === '587' || !settings.smtp_port ? html` selected` : ''}>587 · STARTTLS</option><option value="2525"${settings.smtp_port === '2525' ? html` selected` : ''}>2525 · STARTTLS</option></select><small>Worker 환경에서는 SMTP 25번 포트를 사용할 수 없습니다.</small></div><div class="field"><label for="smtp-security">보안 방식</label><select id="smtp-security" name="smtp_security"><option value="ssl"${settings.smtp_security === 'ssl' ? html` selected` : ''}>SSL</option><option value="starttls"${settings.smtp_security !== 'ssl' ? html` selected` : ''}>STARTTLS</option></select></div><div class="field"><label for="smtp-username">SMTP 사용자명</label><input id="smtp-username" name="smtp_username" value="${settings.smtp_username ?? ''}" autocomplete="username" /></div><div class="field"><label for="smtp-password">SMTP 비밀번호</label><input id="smtp-password" name="smtp_password" type="password" placeholder="${passwordConfigured ? tAdmin('저장된 비밀번호 유지 · 변경 시 새로 입력') : tAdmin('SMTP 비밀번호')}" autocomplete="new-password" /><small>${passwordConfigured ? tAdmin('비밀번호는 다시 표시하지 않습니다.') : tAdmin('저장 시 암호화됩니다.')}</small></div>${passwordConfigured ? html`<div class="field">${adminToggle('smtp_password_clear', false, tAdmin('저장된 SMTP 비밀번호 삭제'))}</div>` : ''}<div class="field"><label for="smtp-from-email">보내는 이메일</label><input id="smtp-from-email" name="smtp_from_email" type="email" value="${settings.smtp_from_email ?? ''}" placeholder="no-reply@example.com" /></div><div class="field"><label for="smtp-from-name">보내는 이름</label><input id="smtp-from-name" name="smtp_from_name" value="${settings.smtp_from_name ?? ''}" maxlength="100" placeholder="회사 또는 서비스 이름" /></div><p class="notice compact-notice">SMTP 연결 테스트는 메일을 발송하지 않고 서버 연결과 인증만 확인합니다.</p></div></details><div class="form-actions"><button class="button" type="submit">변경사항 저장</button><button class="button ghost" type="button" data-inquiry-smtp-test>SMTP 연결 테스트</button><div class="form-message" data-form-message></div></div></form></section>`,'/admin/inquiries');
 }
 
-export function adminInquiryDetailPage(item: InquiryRow, contact: { name: string; phone: string; email: string }, replies: Array<{ id: number; body: string; created_at: number }>, history: Array<{ previous_status: InquiryStatus; next_status: InquiryStatus; actor_id: string; created_at: number }> = []) {
-  const flow: InquiryStatus[] = ['received', 'reviewing', 'replied', 'closed'];
-  const currentIndex = Math.max(0, flow.indexOf(item.status));
-  const nextStatus = flow[currentIndex + 1];
+export function adminInquiryDetailPage(item: InquiryRow, contact: { name: string; phone: string; email: string }, replies: Array<{ id: number; body: string; created_at: number }>, history: Array<{ previous_status: InquiryStatus; next_status: InquiryStatus; actor_id: string; created_at: number }>, cases: { showCases: boolean; canDraft: boolean }) {
   return adminLayout(`문의 ${item.public_code}`, html`
-    <div class="admin-breadcrumb"><a href="/admin/inquiries">문의 관리</a><span aria-hidden="true">/</span><span>${item.public_code}</span></div>
-    <div class="admin-detail-heading"><div><h2>${item.subject}</h2><p class="muted">${tAdmin(categoryLabels[item.category] ?? item.category)} · 받은 시각 ${formatAdminDate(item.created_at)}</p></div></div>
-    <section class="status-flow" aria-label="문의 처리 단계">
-      <div class="status-flow-summary"><span>현재 단계</span><strong>${tAdmin(statusLabels[item.status])}</strong><p>${nextStatus ? `다음 가능한 상태는 ‘${tAdmin(statusLabels[nextStatus])}’입니다.` : tAdmin('마지막 처리 단계입니다.')}</p></div>
-      <ol class="status-flow-steps">${flow.map((status, index) => html`<li class="${`status-step ${index < currentIndex ? 'done' : ''} ${status === item.status ? 'current' : ''}`.trim()}" aria-label="${`${index + 1}단계 ${tAdmin(statusLabels[status])}${status === item.status ? tAdmin(' 현재 단계') : index < currentIndex ? tAdmin(' 완료') : ''}`}" aria-current=${status === item.status ? 'step' : undefined}><i aria-hidden="true">${index + 1}</i><b>${tAdmin(statusLabels[status])}</b></li>`)}</ol>
-    </section>
+    <div class="admin-breadcrumb"><a href="/admin/forms/submissions">전체 제출 내역</a><span aria-hidden="true">/</span><span>${item.public_code}</span></div>
+    <div class="admin-detail-heading inquiry-heading">
+      <div><h2>${item.subject}</h2><p class="muted">${tAdmin(categoryLabels[item.category] ?? item.category)} · 받은 시각 ${formatAdminDate(item.created_at)}</p></div>
+      <form data-admin-status data-id=${item.id}>
+        <label for="inquiry-status">현재 상태</label>
+        <div class="field"><select id="inquiry-status" name="status">${Object.entries(statusLabels).map(([value, label]) => html`<option value="${value}"${item.status === value ? html` selected` : ''}>${tAdmin(label)}</option>`)}</select></div>
+        <button class="button" type="submit">상태 저장</button>
+        <div class="form-message" data-form-message role="status"></div>
+      </form>
+    </div>
     <div class="inquiry-detail">
       <div>
         <section class="panel inquiry-content-panel"><div class="panel-heading"><div><h3>문의 내용</h3></div><button class="button ghost small" type="button" data-copy=${item.body}>내용 복사</button></div><div class="message-box">${item.body}</div></section>
-        <section class="panel inquiry-reply-panel"><div class="panel-heading"><div><h3>답변 이력</h3></div><span class="panel-count">${replies.length}건</span></div>
-          ${replies.length ? replies.map(reply => html`<form class="reply reply-editor" data-admin-reply-edit data-id=${item.id} data-reply-id=${reply.id}><div class="reply-meta"><span>답변 ${adminTime(reply.created_at)}</span><span>고객에게 공개됨</span></div><div class="field"><label for=${`reply-${reply.id}`}>답변 내용</label><textarea id=${`reply-${reply.id}`} name="body" maxlength="5000" required>${reply.body}</textarea></div><div class="row-actions"><button class="button ghost small" type="submit">답변 수정</button></div><div class="form-message" data-form-message></div></form>`) : html`<p class="inquiry-reply-empty">아직 답변이 없습니다. 아래에서 첫 답변을 작성하세요.</p>`}
-          <form class="reply-new" data-admin-reply data-id=${item.id}><div class="field"><label for="reply-body">새 답변 작성</label><small>답변을 등록하면 문의 상태가 자동으로 ‘답변 완료’로 변경됩니다.</small><textarea id="reply-body" name="body" maxlength="5000" placeholder="고객이 이해하기 쉬운 말로 답변을 작성해 주세요." required></textarea></div><button class="button" type="submit">답변 등록</button><div class="form-message" data-form-message></div></form>
+        <section class="panel inquiry-reply-panel">
+          ${replies.length ? html`<div class="panel-heading"><div><h3>답변 이력</h3></div><span class="panel-count">${replies.length}건</span></div>` : ''}
+          ${replies.map(reply => html`<form class="reply reply-editor" data-admin-reply-edit data-id=${item.id} data-reply-id=${reply.id}><div class="reply-meta"><span>답변 ${adminTime(reply.created_at)}</span><span>고객에게 공개됨</span></div><div class="field"><label for=${`reply-${reply.id}`}>답변 내용</label><textarea id=${`reply-${reply.id}`} name="body" maxlength="5000" required>${reply.body}</textarea></div><div class="row-actions"><button class="button ghost small" type="submit">답변 수정</button></div><div class="form-message" data-form-message></div></form>`)}
+          <form class="reply-new" data-admin-reply data-id=${item.id}><div class="field"><label for="reply-body">새 답변 작성</label><small>답변 등록 시 ‘답변완료’로 변경됩니다.</small><textarea id="reply-body" name="body" maxlength="5000" required></textarea></div><button class="button" type="submit">답변 등록</button><div class="form-message" data-form-message></div></form>
         </section>
       </div>
       <aside>
-        <section class="panel inquiry-process-panel"><div class="panel-heading"><div><h3>처리 관리</h3><p class="muted">답변과 메모는 서로 다른 공개 범위를 가집니다.</p></div></div>
-          <form data-admin-status data-id=${item.id}><div class="field"><label for="inquiry-status">현재 상태</label><select id="inquiry-status" name="status" aria-label="처리 상태">${(Object.entries(statusLabels) as [InquiryStatus, string][]).map(([value, label]) => html`<option value="${value}"${item.status === value ? html` selected` : ''}>${tAdmin(label)}</option>`)}</select></div><button class="button small full-button" type="submit">상태 저장</button><div class="form-message" data-form-message></div></form>
-          <form data-admin-note data-id=${item.id}><div class="field"><label for="internal-note">내부 메모</label><small>고객에게 공개되지 않습니다.</small><textarea id="internal-note" name="note" maxlength="2000" placeholder="통화 내용이나 다음 확인 사항을 기록하세요.">${item.internal_note}</textarea></div><button class="button ghost small full-button" type="submit">메모 저장</button><div class="form-message" data-form-message></div></form>
+        <section class="panel inquiry-process-panel">
+          <form data-admin-note data-id=${item.id}><div class="field"><label for="internal-note">내부 메모</label><small>고객에게 공개되지 않습니다.</small><textarea id="internal-note" name="note" maxlength="2000">${item.internal_note}</textarea></div><button class="button ghost small full-button" type="submit">메모 저장</button><div class="form-message" data-form-message></div></form>
         </section>
-        <section class="panel inquiry-client-panel"><div class="panel-heading"><div><h3>의뢰인 정보</h3><p class="muted">문의 내용을 확인한 뒤 필요한 경우 연락처를 사용하세요.</p></div></div><dl class="contact-list"><div><dt>이름</dt><dd>${contact.name}</dd></div><div><dt>연락처</dt><dd><a class="text-link" href=${`tel:${contact.phone.replace(/[^0-9+]/g, '')}`}>${contact.phone}</a></dd></div><div><dt>이메일</dt><dd>${contact.email ? html`<a class="text-link" href=${`mailto:${contact.email}`}>${contact.email}</a>` : tAdmin('입력하지 않음')}</dd></div><div><dt>사례 활용</dt><dd><span class="${`consent ${item.publish_consent ? 'yes' : 'no'}`}">${item.publish_consent ? tAdmin('공개 동의') : tAdmin('미동의')}</span></dd></div></dl>${item.publish_consent ? html`<button class="button secondary small full-button" type="button" data-case-draft data-id=${item.id}>상담사례 초안 만들기</button><div class="form-message" data-form-message></div>` : html`<p class="notice compact-notice">사례 활용 미동의 문의는 공개 사례로 전환할 수 없습니다.</p>`}</section>
+        <section class="panel inquiry-client-panel"><div class="panel-heading"><div><h3>제출자 정보</h3></div></div><dl class="contact-list"><div><dt>이름</dt><dd>${contact.name}</dd></div><div><dt>연락처</dt><dd><a class="text-link" href=${`tel:${contact.phone.replace(/[^0-9+]/g, '')}`}>${contact.phone}</a></dd></div><div><dt>이메일</dt><dd>${contact.email ? html`<a class="text-link" href=${`mailto:${contact.email}`}>${contact.email}</a>` : tAdmin('입력하지 않음')}</dd></div>
+          ${cases.showCases ? html`<div><dt>사례 활용</dt><dd>${item.publish_consent ? tAdmin('공개 동의') : tAdmin('미동의')}</dd></div>` : ''}
+        </dl>
+        ${cases.canDraft && item.publish_consent ? html`<button class="button secondary small full-button" type="button" data-case-draft data-id=${item.id}>상담사례 초안 만들기</button><div class="form-message" data-form-message></div>` : ''}
+        </section>
         ${history.length ? html`<section class="panel"><div class="panel-heading"><div><h3>처리 이력</h3></div><span class="panel-count">${history.length}건</span></div><ol class="status-history">${history.map(entry => html`<li><strong>${tAdmin(statusLabels[entry.previous_status])} → ${tAdmin(statusLabels[entry.next_status])}</strong><span>${adminTime(entry.created_at)} · ${entry.actor_id}</span></li>`)}</ol></section>` : ''}
       </aside>
     </div>
@@ -733,6 +784,24 @@ export function adminBoardPostsPage(board: BoardRow | null, boards: Array<{ slug
       ${pagination(listPath, { page, total, pageSize, board: boardFilter, q: search, status: filter })}
     </section>`, listPath);
 }
+function orderControls(label: string, index: number, count: number) {
+  return html`
+    <button class="board-order-handle" type="button" draggable="true" data-board-order-handle
+      aria-label="${label + tAdmin(' 순서 이동')}" aria-describedby="board-order-keyboard">
+      <svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true" fill="currentColor">
+        <circle cx="5" cy="4" r="1.6"/><circle cx="11" cy="4" r="1.6"/>
+        <circle cx="5" cy="10" r="1.6"/><circle cx="11" cy="10" r="1.6"/>
+        <circle cx="5" cy="16" r="1.6"/><circle cx="11" cy="16" r="1.6"/>
+      </svg>
+    </button>
+    <span class="board-order-position" data-board-order-position>${index + 1}</span>
+    <strong>${label}</strong>
+    <div class="board-order-actions">
+      <button class="board-order-arrow" type="button" data-board-order-move="up"${index === 0 ? html` disabled` : ''} aria-label="${label + tAdmin(' 위로 이동')}"><span aria-hidden="true"></span></button>
+      <button class="board-order-arrow" type="button" data-board-order-move="down"${index === count - 1 ? html` disabled` : ''} aria-label="${label + tAdmin(' 아래로 이동')}"><span aria-hidden="true"></span></button>
+    </div>`;
+}
+
 export function adminBoardOrderPage(board: BoardRow, posts: Array<{ id: number; title: string }>) {
   const path = '/admin/boards/' + encodeURIComponent(board.slug);
   const listPath = '/admin/posts?board=' + encodeURIComponent(board.slug);
@@ -744,20 +813,7 @@ export function adminBoardOrderPage(board: BoardRow, posts: Array<{ id: number; 
         <div class="board-order-columns" aria-hidden="true"><span></span><span>순서</span><span>게시글 제목</span><span>이동</span></div>
         <ol class="board-order-list" data-board-order-list aria-label="게시글 순서">
           ${posts.map((post, index) => html`<li class="board-order-row" data-board-order-id=${post.id}>
-            <button class="board-order-handle" type="button" draggable="true" data-board-order-handle
-              aria-label="${post.title + tAdmin(' 순서 이동')}" aria-describedby="board-order-keyboard">
-              <svg width="16" height="20" viewBox="0 0 16 20" aria-hidden="true" fill="currentColor">
-                <circle cx="5" cy="4" r="1.6"/><circle cx="11" cy="4" r="1.6"/>
-                <circle cx="5" cy="10" r="1.6"/><circle cx="11" cy="10" r="1.6"/>
-                <circle cx="5" cy="16" r="1.6"/><circle cx="11" cy="16" r="1.6"/>
-              </svg>
-            </button>
-            <span class="board-order-position" data-board-order-position>${index + 1}</span>
-            <strong>${post.title}</strong>
-            <div class="board-order-actions">
-              <button class="board-order-arrow" type="button" data-board-order-move="up"${index === 0 ? html` disabled` : ''} aria-label="${post.title + tAdmin(' 위로 이동')}"><span aria-hidden="true"></span></button>
-              <button class="board-order-arrow" type="button" data-board-order-move="down"${index === posts.length - 1 ? html` disabled` : ''} aria-label="${post.title + tAdmin(' 아래로 이동')}"><span aria-hidden="true"></span></button>
-            </div>
+            ${orderControls(post.title, index, posts.length)}
           </li>`)}
         </ol>
       </div>
@@ -1210,7 +1266,7 @@ function adminSettingsForm(settings: Record<string, string>, tab: string, enable
   const fields = tab === 'contact'
     ? html`<div class="field-grid admin-settings-grid"><div class="field"><label for="kakao_url">카카오톡 채널 URL</label><input id="kakao_url" name="kakao_url" type="url" value="${settings.kakao_url ?? ''}" placeholder="https://pf.kakao.com/..." /><small>카카오톡 상담 버튼에 연결할 주소입니다.</small></div><div class="field"><label for="map_url">지도 URL</label><input id="map_url" name="map_url" type="url" value="${settings.map_url ?? ''}" placeholder="https://map.naver.com/..." /><small>사무소 위치 안내 버튼에 연결할 주소입니다.</small></div></div>`
       : html`<div class="settings-section-heading"><div><h3>고객 연락처</h3><p class="muted">사이트에 표시되는 대표 연락처입니다.</p></div></div><div class="field-grid admin-settings-grid"><div class="field"><label for="phone">전화번호</label><input id="phone" name="phone" value="${settings.phone ?? ''}" placeholder="02-0000-0000" /></div><div class="field"><label for="email">이메일</label><input id="email" name="email" type="email" value="${settings.email ?? ''}" placeholder="office@example.com" /></div><div class="field full"><label for="office_hours">상담 가능 시간</label><input id="office_hours" name="office_hours" value="${settings.office_hours ?? ''}" placeholder="평일 09:00~18:00" /></div></div>`;
-  const landingPage = settings[adminLandingSettingKey] ?? '';
+  const landingPage = settings[adminLandingSettingKey] === 'inquiries' ? 'forms' : settings[adminLandingSettingKey] ?? '';
   const productMenuTypes = parseStoredProductMenuTypes(settings[productMenuSettingKey]);
   const landingField = tab === 'general' && enabledIds ? html`<section class="settings-section settings-fields-section">
     <div class="field">
@@ -1271,20 +1327,82 @@ function moduleConfigRow(
   </div>`;
 }
 
-export function adminModulesPage(enabledIds: ReadonlySet<string> = new Set(adminModules.filter(module => module.enabled).map(module => module.id)), productMenuTypes: readonly string[] = defaultProductMenuTypes) {
+function featureRows(enabledIds: ReadonlySet<string>, productMenuTypes: readonly string[], menuOrder: readonly string[]) {
   const hidden = new Set<string>([...fixedAdminModules, ...retainedAdminModules]);
-  const modules = adminModules.filter(module => !hidden.has(module.id));
+  const rows = adminModules.filter(module => !hidden.has(module.id)).flatMap(module => [
+    { id: module.id, label: module.label, render: () => moduleConfigRow('modules', module.id, module.label, enabledIds.has(module.id), module.description, module.adminHref) },
+    ...(module.id === 'shop' ? configurableProductMenus.map(kind => ({
+      id: 'product-' + kind.key, label: kind.label, render: () => moduleConfigRow(
+        'productMenuTypes', kind.key, kind.label, productMenuTypes.includes(kind.key),
+        kind.description, enabledIds.has('shop') ? productCatalogHref(kind.key) : undefined,
+      ),
+    })) : []),
+  ]);
+  // Include disabled features in their normal menu positions so they can be turned back on.
+  const sections = navigationSections(true, [], new Set(adminModules.map(module => module.id)), { menuOrder });
+  const featureIds = sections.flatMap(section => {
+    if (section.id === 'group-home') return [];
+    if (section.id === 'group-sales') return ['shop', ...section.items.filter(item => item.id.startsWith('product-')).map(item => item.id === 'product-vod' ? 'lms' : item.id)];
+    if (section.id === 'group-settings') return ['operations'];
+    return section.items.filter(item => item.id !== 'lms-students').map(item => item.moduleId);
+  });
+  return inDisplayOrder(rows, [...new Set(featureIds)]);
+}
+
+export function displayOrderRows(scope: DisplayOrderScope, enabledIds: ReadonlySet<string>, productMenuTypes: readonly string[], order: string[], menuOrder: string[]): DisplayRow[] {
+  if (scope === 'features') return inDisplayOrder(featureRows(enabledIds, productMenuTypes, menuOrder), order);
+  return navigationSections(enabledIds.has('shop') && enabledIds.has('lms'), [], enabledIds, { productMenuTypes, menuOrder: order })
+    .map(({ id, label, items }) => label ? { id, label, items } : { id, label: items[0].label });
+}
+
+function displayOrderList(rows: DisplayRow[], label: string, nested = false): ReturnType<typeof html> {
+  return html`<ol class="board-order-list" aria-label="${tAdmin(label)}"${nested ? '' : html` data-board-order-list`}>
+    ${rows.map((row, index) => html`<li data-board-order-id="${row.id}">
+      <div class="board-order-row">${orderControls(tAdmin(row.label), index, rows.length)}</div>
+      ${row.items ? displayOrderList(row.items, row.label, true) : ''}
+    </li>`)}
+  </ol>`;
+}
+
+export function adminModulesPage(enabledIds: ReadonlySet<string> = new Set(adminModules.filter(module => module.enabled).map(module => module.id)), productMenuTypes: readonly string[] = defaultProductMenuTypes, scope?: DisplayOrderScope, stored: Record<string, string> = {}) {
+  const order = readDisplayOrder(stored[displayOrderKeys[scope ?? 'features']]);
+  const menuOrder = readDisplayOrder(stored[displayOrderKeys.menu]);
+  const tabs = [
+    ['', '기능 설정'], ['menu', '관리자 메뉴 순서'], ['features', '기능 구성 순서'],
+  ] as const;
+  const title = tabs.find(([key]) => key === scope)?.[1] ?? '기능 구성';
+  const heading = html`<div class="admin-page-heading"><div><h2>기능 구성</h2></div></div>
+    <nav class="admin-settings-tabs" aria-label="기능 구성">${tabs.map(([key, label]) => html`<a
+      class="admin-settings-tab ${key === (scope ?? '') ? 'is-active' : ''}"
+      href="${key ? '/admin/modules?order=' + key : '/admin/modules'}"${key === (scope ?? '') ? html` aria-current="page"` : ''}>${tAdmin(label)}</a>`)}</nav>`;
+  if (scope) {
+    const rows = displayOrderRows(scope, enabledIds, productMenuTypes, order, menuOrder);
+    const defaults = displayOrderIds(displayOrderRows(scope, enabledIds, productMenuTypes, [], menuOrder));
+    const hint = scope === 'menu' ? '그룹 전체 또는 그룹 안의 메뉴를 끌거나 화살표로 옮기세요.' : '기본 순서는 관리자 메뉴를 따릅니다. 순서를 따로 저장하면 기능 설정 목록에만 적용됩니다.';
+    return adminLayout(tAdmin(title), html`<div class="admin-page admin-modules-page board-order-page">
+      ${heading}
+      <p class="muted">${tAdmin(hint)}</p>
+      <form data-board-order-form data-display-order="${scope}" data-saved-message="${tAdmin('순서를 저장했습니다.')}" data-endpoint="${'/api/admin/modules/order/' + scope}" data-return="/admin/modules">
+        <div class="board-order-grid">${displayOrderList(rows, title)}</div>
+        <p class="skip" id="board-order-keyboard">손잡이를 선택한 뒤 위아래 화살표 키로 이동할 수 있습니다.</p>
+        <span class="skip" role="status" data-board-order-announcement></span>
+        <div class="board-order-footer">
+          <button class="button ghost" type="button" data-order-reset data-default-order="${defaults.join(' ')}" data-custom-order="${order.length ? 'yes' : 'no'}">순서 초기화</button>
+          <span class="muted" data-admin-dirty-state hidden>저장되지 않은 변경사항</span>
+          <div class="board-order-footer-actions">
+            <button class="button ghost" type="button" data-board-order-cancel>취소</button>
+            <button class="button" type="submit" disabled>순서 저장</button>
+          </div>
+        </div>
+      </form>
+    </div>`, '/admin/modules');
+  }
   return adminLayout(tAdmin('기능 구성'), html`<div class="admin-page admin-modules-page">
-    <div class="admin-page-heading"><div><h2>기능 구성</h2><p class="muted">기능을 끄면 공개 화면과 관리자 API가 함께 비활성화됩니다. 배송 상품·다운로드 상품·서비스 스위치는 관리자 메뉴 표시를 설정합니다.</p></div></div>
+    ${heading}
+    <p class="muted">기능을 끄면 공개 화면과 관리자 API가 함께 비활성화됩니다. 상품 종류별 스위치는 관리자 메뉴 표시를 설정합니다.</p>
     <section class="panel editor-panel module-config-panel"><form data-admin-modules>
       <div class="module-grid">
-        ${modules.map(module => html`
-          ${moduleConfigRow('modules', module.id, module.label, enabledIds.has(module.id), module.description, module.adminHref)}
-          ${module.id === 'shop' ? configurableProductMenus.map(kind => moduleConfigRow(
-            'productMenuTypes', kind.key, kind.label, productMenuTypes.includes(kind.key),
-            kind.description, enabledIds.has('shop') ? productCatalogHref(kind.key) : undefined,
-          )) : ''}
-        `)}
+        ${inDisplayOrder(featureRows(enabledIds, productMenuTypes, menuOrder), order).map(row => row.render())}
       </div>
       <div class="form-actions"><button class="button" type="submit">기능 구성 저장</button></div>
     </form></section>
