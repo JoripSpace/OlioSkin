@@ -1159,9 +1159,9 @@ function adminSettingsForm(settings: Record<string, string>, tab: string, enable
       <section class="settings-section settings-fields-section">
         <div class="settings-section-heading"><div><h3>검증 설정</h3></div></div>
         <div class="field-grid admin-settings-grid">
-          <div class="field"><label for="account_captcha_mode">검증 방식</label>
+          <div class="field"><label for="account_captcha_mode">회원가입·주문 검증 방식</label>
             <select id="account_captcha_mode" name="account_captcha_mode">${Object.entries(accountCaptchaModes).map(([value, label]) => html`<option value="${value}"${mode === value ? html` selected` : ''}>${tAdmin(label)}</option>`)}</select>
-            <small>백그라운드 검증은 화면이 열리면 시작하고, 제출 검증은 제출 버튼을 누르면 시작합니다.</small>
+            <small>관리자와 회원 로그인에서는 직접 체크해야 검증이 시작됩니다. 회원가입과 주문에서는 선택한 방식에 따라 화면을 열거나 제출할 때 시작됩니다.</small>
           </div>
           <div class="field"><label for="account_captcha_strength">작업증명 강도</label>
             <select id="account_captcha_strength" name="account_captcha_strength">${Object.entries(accountCaptchaStrengths).map(([value, option]) => html`<option value="${value}"${strength === value ? html` selected` : ''}>${tAdmin(option.label)}</option>`)}</select>
