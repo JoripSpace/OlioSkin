@@ -419,19 +419,6 @@ export const ADMIN_THEME = String.raw`
 .admin-body .editor-secondary-settings+.custom-fields-section,.admin-body .custom-fields-section{margin-top:20px;padding-top:20px;border-top:1px solid var(--admin-line)}
 
 /* 문의 상세와 상태 흐름 */
-.admin-body .status-flow{display:grid;grid-template-columns:minmax(210px,240px) minmax(0,1fr);align-items:center;gap:20px;min-width:0;margin:0 0 24px;padding:16px 18px;border:1px solid var(--admin-line);border-radius:10px;background:#fff}
-.admin-body .status-flow-summary{min-width:0;padding-right:20px;border-right:1px solid var(--admin-line)}
-.admin-body .status-flow-summary>span{display:block;color:var(--admin-muted);font-size:13px;line-height:20px}
-.admin-body .status-flow-summary strong{display:block;margin-top:2px;color:var(--admin-ink);font-size:20px;line-height:28px;font-weight:750}
-.admin-body .status-flow-summary p{margin:4px 0 0;color:var(--admin-muted);font-size:13px;line-height:20px;overflow-wrap:anywhere}
-.admin-body .status-flow-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
-.admin-body .status-flow-steps .status-step{position:relative;display:flex;align-items:center;gap:8px;min-width:0;color:#9aa4ae;font-size:13px;font-weight:700;line-height:20px}
-.admin-body .status-flow-steps .status-step:not(:last-child)::after{content:"";height:1px;flex:1;margin:0 4px;background:var(--admin-line)}
-.admin-body .status-flow-steps .status-step i{display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:50%;background:#eef1f4;color:#89939e;font-style:normal;font-size:13px}
-.admin-body .status-flow-steps .status-step.done{color:var(--admin-accent)}
-.admin-body .status-flow-steps .status-step.done i{background:var(--admin-accent-soft);color:var(--admin-accent)}
-.admin-body .status-flow-steps .status-step.current{color:var(--admin-ink)}
-.admin-body .status-flow-steps .status-step.current i{background:var(--admin-accent);color:#fff}
 .admin-body .inquiry-detail{display:grid;grid-template-columns:minmax(0,1fr) 360px;align-items:start;gap:20px;min-width:0}
 .admin-body .inquiry-detail>div,.admin-body .inquiry-detail>aside{min-width:0}
 .admin-body .inquiry-detail>aside{position:sticky;top:24px}
@@ -441,11 +428,9 @@ export const ADMIN_THEME = String.raw`
 .admin-body .reply-editor{margin:0 0 12px;padding:16px;border:1px solid var(--admin-line);border-radius:8px;background:#fbfdff}
 .admin-body .reply-meta{display:flex;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--admin-muted);font-size:13px;line-height:20px}
 .admin-body .reply-new{margin-top:18px;padding-top:18px;border-top:1px solid var(--admin-line-soft)}
-.admin-body .inquiry-reply-empty{margin:0 0 8px;color:var(--admin-muted);font-size:14px;line-height:21px}
 .admin-body .inquiry-reply-panel .field,.admin-body .inquiry-process-panel .field{width:100%;min-width:0}
 .admin-body .inquiry-reply-panel textarea,.admin-body .inquiry-process-panel textarea{width:100%;min-width:0;min-height:220px;resize:vertical}
-.admin-body .inquiry-process-panel form+form{margin-top:20px;padding-top:20px;border-top:1px solid var(--admin-line-soft)}
-.admin-body .inquiry-process-panel form+form textarea{min-height:170px}
+.admin-body .inquiry-process-panel textarea{min-height:140px}
 .admin-body .contact-list{margin:0}
 .admin-body .contact-list>div{display:grid;grid-template-columns:112px minmax(0,1fr);gap:16px;min-width:0;padding:12px 0;border-bottom:1px solid var(--admin-line-soft)}
 .admin-body .contact-list>div:last-child{border-bottom:0}
@@ -770,13 +755,8 @@ export const ADMIN_THEME = String.raw`
   .admin-body .admin-inquiry-table tr{display:flex!important;flex-wrap:wrap;align-items:center;gap:0 12px}
   .admin-body .admin-inquiry-table td{display:flex;align-items:center;width:auto;padding:5px 0;text-align:left}
   .admin-body .admin-inquiry-table td:before{display:none}
-  .admin-body .admin-inquiry-table td[data-label="문의"]{display:block;flex:1 0 100%;padding:0 0 8px}
+  .admin-body .admin-inquiry-table td.admin-title-cell{display:block;flex:1 0 100%;padding:0 0 8px}
   .admin-body .admin-inquiry-table td[data-label="동작"]{margin-left:auto}
-  .admin-body .status-flow{grid-template-columns:1fr;gap:12px;padding:14px}
-  .admin-body .status-flow-summary{padding:0 0 10px;border-right:0;border-bottom:1px solid var(--admin-line)}
-  .admin-body .status-flow-steps{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-  .admin-body .status-flow-steps .status-step{display:grid;grid-template-columns:1fr;justify-items:center;gap:5px;text-align:center;font-size:12px;line-height:17px}
-  .admin-body .status-flow-steps .status-step:not(:last-child)::after{display:none}
   .admin-body .inquiry-reply-panel textarea{min-height:200px}
   .admin-body .inquiry-process-panel textarea{min-height:150px}
   .admin-body .reply-meta{display:grid;gap:3px}
@@ -808,7 +788,6 @@ export const ADMIN_THEME = String.raw`
   .admin-body .media-library{grid-template-columns:1fr}
   .admin-body .module-grid,.admin-body .module-config-panel .module-grid{grid-template-columns:1fr}
   .admin-body .admin-welcome-actions{display:grid;grid-template-columns:1fr}
-  .admin-body .status-flow-steps .status-step{font-size:12px}
   .admin-body .rich-editor-toolbar{gap:2px;flex-wrap:nowrap;padding:5px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
   .admin-body .rich-editor-toolbar .rich-editor-divider{display:none}
   .admin-body .rich-editor-toolbar .ql-formats{flex:0 0 auto;gap:2px}
@@ -1098,7 +1077,6 @@ export const ADMIN_THEME = String.raw`
 .admin-body .admin-drawer-head h3,.admin-body .media-detail-head h3{font-size:var(--admin-type-section);font-weight:780;line-height:26px;letter-spacing:-.02em}
 .admin-body .board-settings-section-head h3{font-size:var(--admin-type-section);line-height:26px}
 .admin-body .module-config-panel .module-toggle-copy>strong,.admin-body .drawer-profile strong{font-size:var(--admin-type-subsection);line-height:24px}
-.admin-body .status-flow-summary strong{font-size:var(--admin-type-section);line-height:26px}
 .admin-body .module-card h3,.admin-body .drawer-section .panel-heading h4,.admin-body .media-detail-usages .panel-heading h4{font-size:var(--admin-type-subsection);line-height:24px}
 .admin-body .module-config-panel .module-grid{grid-template-columns:minmax(0,1fr);gap:12px}
 .admin-body .module-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
@@ -1132,7 +1110,6 @@ export const ADMIN_THEME = String.raw`
 .admin-body .editor-secondary-settings{border-radius:var(--admin-control-radius)}
 .admin-body .editor-secondary-settings summary{padding:12px 14px}
 .admin-body .editor-secondary-settings[open]>.field,.admin-body .editor-secondary-settings[open]>.field-grid{margin-inline:14px}
-.admin-body .status-flow{border-radius:var(--admin-radius)}
 .admin-body .inquiry-detail{gap:16px}
 .admin-body .inquiry-detail>div>.panel:last-child,.admin-body .inquiry-detail>aside>.panel:last-child{margin-bottom:0}
 .admin-body .admin-drawer-backdrop,.admin-body .media-library-dialog-backdrop{background:rgba(10,16,24,.5)}
@@ -1356,7 +1333,7 @@ export const ADMIN_THEME = String.raw`
   .admin-body .admin-table tr{padding:12px 14px;border-radius:var(--admin-radius)}
   .admin-body .admin-table th,.admin-body .admin-table td,.admin-body .panel:not(.admin-list-panel) .admin-table td:first-child,.admin-body .panel:not(.admin-list-panel) .admin-table td:last-child{padding:4px 0}
   .admin-body .admin-table td:first-child{padding-bottom:6px}
-  .admin-body .admin-inquiry-table td[data-label="문의"]{padding:0 0 6px}
+  .admin-body .admin-inquiry-table td.admin-title-cell{padding:0 0 6px}
   .admin-body .panel:not(.admin-list-panel) .admin-table tr{margin:0;padding:12px 0;border:0;border-bottom:1px solid var(--admin-line-soft);border-radius:0}
   .admin-body .panel:not(.admin-list-panel) .admin-table tbody tr:last-child{border-bottom:0}
   .admin-body .admin-table:has(.admin-row-check) tr{display:grid!important;grid-template-columns:24px minmax(0,1fr);column-gap:10px}
@@ -1833,6 +1810,7 @@ export const ADMIN_THEME = String.raw`
 .admin-body .application-field-options,.admin-body .application-field-key{margin-top:12px}
 .admin-body .application-field-key{font-size:13px}
 .admin-body .application-event-settings{margin-top:18px;padding-top:18px;border-top:1px solid var(--admin-line-soft)}
+.admin-body .submission-answer{white-space:pre-wrap;overflow-wrap:anywhere}
 .admin-body .application-editor-page [hidden]{display:none!important}
 @media(max-width:1180px){.admin-body .application-field-main{grid-template-columns:minmax(0,1fr) minmax(110px,1fr)}.admin-body .application-field-main .button{justify-self:end}}
 @media(max-width:880px){.admin-body .application-editor-layout{grid-template-columns:minmax(0,1fr);gap:16px}}

@@ -66,7 +66,7 @@ export function createCmsClient(options: CmsClientOptions) {
     course: (slug:string)=>get<CmsResponse<CmsCourseDetail>>(`/courses/${encodeURIComponent(slug)}`),
     lesson: (slug:string,id:string)=>get<CmsResponse<CmsLearningLesson>>(`/courses/${encodeURIComponent(slug)}/lessons/${encodeURIComponent(id)}`),
     myCourses: ()=>get<CmsResponse<CmsEnrollment[]>>('/me/courses'),
-    forms: (kind?:'consultation'|'event')=>get<CmsResponse<CmsFormSummary[]>>('/forms'+(kind?'?kind='+kind:'')),
+    forms: (kind?:'generic'|'consultation'|'event')=>get<CmsResponse<CmsFormSummary[]>>('/forms'+(kind?'?kind='+kind:'')),
     form: (slug:string)=>get<CmsResponse<CmsForm>>(`/forms/${encodeURIComponent(slug)}`),
   };
 }

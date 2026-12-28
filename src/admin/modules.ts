@@ -115,8 +115,8 @@ export const adminLandingPages: readonly AdminLandingPageOption[] = [
   { id: 'posts', moduleId: 'posts', label: '게시글 관리', href: '/admin/posts' },
   { id: 'boards', moduleId: 'posts', label: '게시판 관리', href: '/admin/boards' },
   { id: 'members', moduleId: 'users', label: '회원 목록', href: '/admin/users' },
-  { id: 'forms', moduleId: 'forms', label: '신청 접수', href: '/admin/forms' },
-  { id: 'inquiries', moduleId: 'inquiries', label: '고객 문의', href: '/admin/inquiries' },
+  { id: 'forms', moduleId: 'forms', label: '폼 관리', href: '/admin/forms/submissions' },
+  { id: 'inquiries', moduleId: 'forms', label: '폼 관리', href: '/admin/forms/submissions', legacy: true },
   { id: 'media', moduleId: 'media', label: '미디어 목록', href: '/admin/media' },
   { id: 'settings', moduleId: 'settings', label: '기본 설정', href: '/admin/settings' },
   { id: 'dashboard', moduleId: 'dashboard', label: '대시보드', href: '/admin/dashboard', legacy: true },
@@ -148,6 +148,7 @@ export type AdminNavigationItem = {
   match: string;
   moduleId: string;
   dividerBefore?: boolean;
+  sectionTitle?: string;
   children?: AdminNavigationChild[];
 };
 
@@ -169,6 +170,7 @@ export function buildShopNavCounts(row: Record<string, unknown> | null | undefin
     all: count("all_orders"),
     delivery_completed: count("delivered") + count("completed"),
     cancel_group: count("cancel_requested") + count("cancelled"),
+    cancel_refund_pending: count("cancel_requested") + count("refund_requested"),
     return_group: count("return_requested") + count("return_in_progress") + count("returned"),
     exchange_group: count("exchange_requested") + count("exchange_in_progress") + count("exchanged"),
     refund_group: count("refund_requested") + count("refund_completed"),
@@ -214,7 +216,6 @@ export const adminModuleGroups: Array<{ id: AdminModuleGroup; label: string }> =
 
 // 실제 업무 기능을 1차 메뉴로 노출한다. moduleId는 기존 기능 구성과 권한의 기준을 그대로 사용한다.
 export const adminNavigation: AdminNavigationItem[] = [
-  {id:"forms",label:"신청 접수",href:"/admin/forms",match:"/admin/forms",moduleId:"forms"},
   {
     id: "posts",
     label: "게시글 관리",
@@ -263,7 +264,7 @@ export const adminNavigation: AdminNavigationItem[] = [
   },
   {
     id: "users",
-    label: "회원",
+    label: "회원 관리",
     href: "/admin/users",
     match: "/admin/users",
     moduleId: "users",
@@ -284,60 +285,14 @@ export const adminNavigation: AdminNavigationItem[] = [
     ],
   },
   {
-    id: "inquiries",
-    label: "고객 문의",
-    href: "/admin/inquiries",
-    match: "/admin/inquiries",
-    moduleId: "inquiries",
+    id: "forms", label: "폼 관리", href: "/admin/forms/submissions", match: "/admin/forms", moduleId: "forms",
     children: [
-      {
-        label: "전체 문의",
-        href: "/admin/inquiries",
-        match: "/admin/inquiries",
-        moduleId: "inquiries",
-        exact: true,
-        countKey: "inquiry_all",
-      },
-      {
-        label: "신규 접수",
-        href: "/admin/inquiries?status=received",
-        match: "/admin/inquiries",
-        moduleId: "inquiries",
-        status: "received",
-        countKey: "inquiry_received",
-        countTone: "danger",
-      },
-      {
-        label: "검토 중",
-        href: "/admin/inquiries?status=reviewing",
-        match: "/admin/inquiries",
-        moduleId: "inquiries",
-        status: "reviewing",
-        countKey: "inquiry_reviewing",
-        countTone: "progress",
-      },
-      {
-        label: "답변 완료",
-        href: "/admin/inquiries?status=replied",
-        match: "/admin/inquiries",
-        moduleId: "inquiries",
-        status: "replied",
-        countKey: "inquiry_replied",
-      },
-      {
-        label: "종결",
-        href: "/admin/inquiries?status=closed",
-        match: "/admin/inquiries",
-        moduleId: "inquiries",
-        status: "closed",
-        countKey: "inquiry_closed",
-      },
-      {
-        label: "문의 설정",
-        href: "/admin/inquiries/settings",
-        match: "/admin/inquiries/settings",
-        moduleId: "settings",
-      },
+      { label: "전체 제출 내역", href: "/admin/forms/submissions", match: "/admin/forms/submissions", moduleId: "forms", countKey: "inquiry_all" },
+      { label: "신규 접수", href: "/admin/forms/submissions?status=received", match: "/admin/forms/submissions", moduleId: "forms", status: "received", countKey: "inquiry_received" },
+      { label: "처리 중", href: "/admin/forms/submissions?status=reviewing", match: "/admin/forms/submissions", moduleId: "forms", status: "reviewing", countKey: "inquiry_reviewing" },
+      { label: "폼 목록", href: "/admin/forms", match: "/admin/forms", moduleId: "forms", exact: true },
+      { label: "폼 만들기", href: "/admin/forms/new", match: "/admin/forms/new", moduleId: "forms" },
+      { label: "알림 설정", href: "/admin/inquiries/settings", match: "/admin/inquiries/settings", moduleId: "settings" },
     ],
   },
   {
@@ -580,13 +535,13 @@ export const adminNavigation: AdminNavigationItem[] = [
   },
   {
     id: "settings",
-    label: "설정",
+    label: "기본 설정",
     href: "/admin/settings",
     match: "/admin/settings",
     moduleId: "settings",
     children: [
       ...adminSettingsSections.filter(({ id }) => id !== "media").map(({ id, label, href }) => ({
-        label,
+        label: id === 'general' ? '일반 설정' : label,
         href,
         match: href,
         moduleId: "settings",
@@ -607,7 +562,7 @@ const moduleDependencies: Record<string, readonly string[]> = {
 };
 
 const moduleCatalog: Array<Omit<AdminModule, "enabled">> = [
-  {id:"forms",label:"신청 접수",description:"상담·행사 양식, 신청자와 처리 이력",group:"customers",adminHref:"/admin/forms"},
+  {id:"forms",label:"폼 관리",description:"문의와 신청을 한곳에서 접수하고 답변과 처리 상태를 관리합니다.",group:"customers",adminHref:"/admin/forms/submissions"},
   {
     id: "dashboard",
     label: "대시보드",
@@ -621,13 +576,6 @@ const moduleCatalog: Array<Omit<AdminModule, "enabled">> = [
     description: "회원, 프로필, 상태와 권한",
     group: "customers",
     adminHref: "/admin/users",
-  },
-  {
-    id: "inquiries",
-    label: "문의 관리",
-    description: "문의 접수, 답변과 처리 이력",
-    group: "customers",
-    adminHref: "/admin/inquiries",
   },
   {
     id: "cases",
@@ -721,7 +669,7 @@ export function moduleConfigurationMessage(errors: string[]) {
 
 export function normalizeModuleIds(ids: readonly string[]) {
   // Old configurations can still contain the retired purchase enrollment switch.
-  return ids.filter(id => id !== 'shop-lms');
+  return [...new Set(ids.filter(id => id !== 'shop-lms').map(id => id === 'inquiries' ? 'forms' : id))];
 }
 
 export function validateModuleConfiguration(moduleIds: readonly string[]) {

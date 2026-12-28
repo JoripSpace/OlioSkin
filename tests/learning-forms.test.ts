@@ -149,7 +149,7 @@ test('forms admin enforces authentication, role and same-origin checks',async()=
     };
     const existing = await getEditor('/admin/forms/form-a/edit');
     assert.match(existing, /<h2>행사 신청<\/h2>/);
-    assert.match(existing, /양식 기본 정보/);
+    assert.match(existing, /id="application-basics">기본 정보/);
     assert.match(existing, /신청자가 입력할 항목/);
     assert.match(existing, /href=\/admin\/forms\/form-a\/submissions/);
     assert.equal((existing.match(/data-definition-field>/g) ?? []).length, 2);

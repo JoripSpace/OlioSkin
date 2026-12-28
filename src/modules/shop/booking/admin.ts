@@ -1,3 +1,4 @@
+import { readSchedule, type Schedule } from './schedule.ts';
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { tAdmin, adminHtml as html, adminLocale, formatAdminWon as won, withAdminLocale } from '../../../admin/locale.ts';
@@ -10,10 +11,10 @@ import type { AppEnv } from '../../../types.ts';
 import { productCatalogHref } from '../../../admin/modules.ts';
 import {
   addDays, bookingAttendanceLabels, isDate, isTime, kstDate, readBookingSettings, refundPercent,
-  type BookingAttendance, type BookingClosure, type BookingProduct, type BookingSettings, type DayAvailability, type SlotAvailability,
+  type BookingAttendance, type BookingClosure, type BookingProduct, type BookingSettings,
 } from './domain.ts';
 import {
-  availability, bookingOrderSql, expireBookingOrders, holdingSql, listBookingProducts, loadBookingSettings, recordAttendance, saveBookingSettings,
+  bookingOrderSql, expireBookingOrders, listBookingProducts, loadBookingSettings, recordAttendance, saveBookingSettings,
   type BookingOrderRow, type RefundAccount,
 } from './service.ts';
 
@@ -22,8 +23,15 @@ type Bindings = AppEnv['Bindings'];
 const base = '/admin/shop/bookings';
 const english = () => adminLocale() === 'en';
 const quantity = (count: number, unit = '명') => unit === '명' && english() ? `${count} ${count === 1 ? 'person' : 'people'}` : `${count}${unit}`;
+function slotOrders(date: string, productId: string, time: string, count = 0) {
+  if (!count) return '—';
+  const params = new URLSearchParams({
+    type:'booking', dateBy:'visit', from:date, to:date, slotProduct:productId, slotTime:time || 'daily',
+  });
+  const label = english() ? `View ${count} order${count===1?'':'s'}` : `주문 ${count}건 보기`;
+  return html`<a class="table-action" href="${'/admin/shop/orders?' + params}">${label}</a>`;
+}
 const slotLabel = (time: string) => time || tAdmin('하루 단위');
-const slotStateLabels = { open: '예약 가능', full: '마감', closed: '휴무', unavailable: '예약 기간 아님' } as const;
 
 const errorMessages: Record<string, string> = {
   invalid_settings: '예약 설정을 확인해 주세요. 환불 규정은 일수와 비율을 숫자로 입력합니다.',
@@ -89,39 +97,80 @@ export function renderBookingOrderPanel({ row, settings, refund }: BookingOrderP
   </section>`;
 }
 
-const slotRank: Record<SlotAvailability['state'], number> = { open: 0, full: 1, closed: 2, unavailable: 3 };
-/** 정원 공유 그룹은 상품마다 회차가 다를 수 있으므로 모든 상품의 회차를 합친다. 같은 회차는 예약 가능한 쪽을 보여 준다. */
-function mergeSlots(current: readonly SlotAvailability[], next: readonly SlotAvailability[]) {
-  const slots = new Map(current.map(slot => [slot.time, slot]));
-  for (const slot of next) {
-    const existing = slots.get(slot.time);
-    if (!existing || slotRank[slot.state] < slotRank[existing.state]) slots.set(slot.time, slot);
-  }
-  return [...slots.values()].sort((a, b) => a.time.localeCompare(b.time));
+const schedulePath = base + '/schedule';
+const scheduleDate = (date:string) => schedulePath+'?date='+date;
+const dateLabel = (date:string, monthOnly=false) => new Intl.DateTimeFormat(english()?'en-US':'ko-KR',{
+  year:'numeric', month:'long', ...(!monthOnly?{day:'numeric',weekday:'short'} as const:{}),timeZone:'UTC',
+}).format(new Date(date+'T00:00:00Z'));
+
+function calendarView({selected,today,days}:Schedule) {
+  const first=days[0].date;
+  const prev=addDays(first,-1).slice(0,7),next=addDays(days[days.length-1].date,1).slice(0,7);
+  const offset=new Date(first+'T00:00:00Z').getUTCDay();
+  const weekdays=english()?['Sun','Mon','Tue','Wed','Thu','Fri','Sat']:['일','월','화','수','목','금','토'];
+  const states={closed:'휴무',full:'정원 마감',ended:'예약 마감',early:'오픈 전',off:'',open:'예약 가능'};
+  const spacer=(count:number)=>Array.from({length:count},()=>html`<span class="bc-blank" aria-hidden="true"></span>`);
+  return html`<section class="booking-calendar" aria-labelledby="booking-month">
+    <div class="bc-toolbar">
+      <div class="bc-month">
+        <a class="bc-arrow" href="${schedulePath+'?month='+prev}" aria-label="${tAdmin('이전 달')}">${monthArrow(false)}</a>
+        <h3 id="booking-month">${dateLabel(first,true)}</h3>
+        <a class="bc-arrow" href="${schedulePath+'?month='+next}" aria-label="${tAdmin('다음 달')}">${monthArrow(true)}</a>
+      </div>
+      <div class="bc-actions">
+        <a class="button ghost small" href="${scheduleDate(today)}">${tAdmin('오늘')}</a>
+        <a class="button ghost small" href="${schedulePath}">${tAdmin('가까운 운영일')}</a>
+      </div>
+    </div>
+    <div class="bc-grid">
+      ${weekdays.map(label=>html`<span class="bc-weekday">${label}</span>`)}
+      ${spacer(offset)}
+      ${days.map(day=>{
+        const active=day.date===selected;
+        const available=day.state==='open';
+        const state=day.date<today && day.state==='ended'?'':states[day.state];
+        const left=available && !day.mixed ? `${tAdmin('잔여')} ${quantity(day.remaining,day.unit)}` : state?tAdmin(state):'';
+        const held=day.booked ? day.mixed?tAdmin('예약 있음'):`${tAdmin('예약')} ${quantity(day.booked,day.unit)}` : '';
+        return html`<a class="bc-day bc-${day.state}${active?' is-selected':''}${day.date===today?' is-today':''}" href="${scheduleDate(day.date)}"
+          aria-label="${[dateLabel(day.date),day.date===today?tAdmin('오늘'):'',held,left].filter(Boolean).join(', ')}"${active?html` aria-current="date"`:''}>
+          <time datetime="${day.date}">${Number(day.date.slice(8))}</time>
+          ${held?html`<span class="bc-held">${held}</span>`:''}
+          ${left?html`<span class="bc-left">${left}</span>`:''}
+        </a>`;
+      })}
+      ${spacer((7-(offset+days.length)%7)%7)}
+    </div>
+  </section>`;
 }
 
-function scheduleView(date: string, products: Array<{ product: BookingProduct; day: DayAvailability; reservations: Array<BookingOrderRow> }>) {
-  const groups = new Map<string, { titles: string[]; unit: string; enabled: boolean; day: DayAvailability; reservations: BookingOrderRow[] }>();
-  for (const { product, day, reservations } of products) {
-    const key = product.capacity_group || 'product:' + product.id;
-    const group = groups.get(key);
-    groups.set(key, group ? {
-      ...group, titles: [...group.titles, product.name], enabled: group.enabled || product.status === 'active',
-      day: { ...group.day, slots: mergeSlots(group.day.slots, day.slots) }, reservations: [...group.reservations, ...reservations],
-    } : { titles: [product.name], unit: product.unit_label, enabled: product.status === 'active', day, reservations: [...reservations] });
-  }
-  const nav = html`<a class="button ghost small" href="${base + '/schedule?date=' + addDays(date, -1)}">${tAdmin('← 이전 날')}</a><a class="button ghost small" href="${base + '/schedule?date=' + addDays(date, 1)}">${tAdmin('다음 날 →')}</a>`;
-  return html`${adminListHeading('예약 현황', '날짜별 회차의 예약 수와 남은 정원입니다. 입금 대기 예약도 정원에 포함됩니다.', null, nav)}
-    <section class="panel admin-list-panel">
-      <form class="admin-list-filters" method="get" action="${base}/schedule"><label class="date-filter">${tAdmin('날짜')}<input type="date" name="date" value="${date}" required/></label><button class="button ghost small" type="submit">${tAdmin('이동')}</button></form>
+function monthArrow(next:boolean) {
+  return html`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${next?'M6 3l5 5-5 5':'M10 3L5 8l5 5'}"/></svg>`;
+}
+
+function scheduleView(schedule:Schedule) {
+  const {selected:date,groups}=schedule;
+  const jump=html`<form class="bc-jump" method="get" action="${schedulePath}">
+    <input class="date-filter" aria-label="${tAdmin('날짜')}" type="date" name="date" value="${date}" required/>
+    <button class="button ghost small" type="submit">${tAdmin('이동')}</button></form>`;
+  return html`${adminListHeading('예약 현황', '날짜를 선택하면 회차별 예약과 정원을 확인할 수 있습니다. 입금 대기 중인 예약도 정원에 포함됩니다.', null, jump)}
+    ${calendarView(schedule)}
+    <section class="panel admin-list-panel booking-day-panel">
+      <div class="bc-detail-heading">
+        <div class="bc-month">
+          <a class="bc-arrow" href="${scheduleDate(addDays(date,-1))}" aria-label="${tAdmin('이전 날')}">${monthArrow(false)}</a>
+          <h3>${dateLabel(date)}</h3>
+          <a class="bc-arrow" href="${scheduleDate(addDays(date,1))}" aria-label="${tAdmin('다음 날')}">${monthArrow(true)}</a>
+        </div>
+        <a class="button ghost small" href="${'/admin/shop/orders?type=booking&dateBy=visit&from=' + date + '&to=' + date}">${tAdmin('이날 예약 주문 보기')}</a>
+      </div>
       ${groups.size ? html`<div class="admin-table-wrap"><table class="admin-table">
         <thead><tr><th class="admin-title-cell">예약 상품</th><th>회차</th><th>예약/정원</th><th>상태</th><th class="admin-title-cell">예약</th></tr></thead>
-        <tbody>${[...groups.values()].flatMap(group => group.day.slots.map(slot => html`<tr>
+        <tbody>${[...groups.values()].flatMap(group => [...group.slots.values()].sort((a,b)=>a.time.localeCompare(b.time)).map(slot => html`<tr>
           <td data-label="예약 상품" class="admin-title-cell"><div class="table-title"><strong>${group.titles.join(' · ')}</strong>${group.titles.length > 1 ? html`<small>${tAdmin('정원 공유')}</small>` : group.enabled ? '' : html`<small>${tAdmin('판매 중지')}</small>`}</div></td>
           <td data-label="회차">${slotLabel(slot.time)}</td>
           <td data-label="예약/정원">${slot.booked} / ${quantity(slot.capacity, group.unit)}</td>
-          <td data-label="상태"><span class="${'publish-state ' + (slot.state === 'open' ? 'on' : slot.state === 'full' ? 'pending' : 'off')}">${tAdmin(slotStateLabels[slot.state])}</span></td>
-          <td data-label="예약" class="admin-title-cell">${group.reservations.filter(row => row.session_time === slot.time).map(row => html`<div class="table-title"><a class="text-link" href="${'/admin/shop/orders/' + row.order_id}">${row.order_number}</a><small>${row.product_name} · ${quantity(row.quantity, row.unit_label)}</small></div>`)}</td>
+          <td data-label="상태"><span class="${'publish-state ' + (slot.state === 'open' ? 'on' : slot.state === 'full' ? 'pending' : 'off')}">${tAdmin(slot.label)}</span></td>
+          <td data-label="예약" class="admin-title-cell">${slotOrders(date,group.productId,slot.time,group.orderCounts.get(slot.time))}</td>
         </tr>`))}</tbody></table></div>` : html`<div class="empty admin-empty"><strong>${tAdmin('등록된 예약 상품이 없습니다.')}</strong><p>${tAdmin('예약 상품을 등록하면 날짜별 예약 현황을 볼 수 있습니다.')}</p><a class="button small" href="${productCatalogHref('booking')}">${tAdmin('예약 상품 목록')}</a></div>`}
     </section>`;
 }
@@ -189,16 +238,9 @@ export function registerBookingAdmin(app: Hono<AppEnv>) {
 
   app.get(base + '/schedule', async c => {
     await expireBookingOrders(c.env.DB);
-    const query = c.req.query('date') ?? '', date = isDate(query) ? query : kstDate(Date.now());
     const products = await listBookingProducts(c.env.DB, false);
-    // 목록과 예약 수는 같은 정원 점유 조건(holdingSql)으로 센다.
-    const now = Date.now();
-    const { results } = await c.env.DB.prepare(`${bookingOrderSql} WHERE b.visit_date=? AND ${holdingSql} ORDER BY b.session_time,o.created_at`)
-      .bind(date, now).all<BookingOrderRow>();
-    const sections = await Promise.all(products.map(async product => ({
-      product, day: (await availability(c.env.DB, product, date, date, now))[0], reservations: results.filter(row => row.product_id === product.id),
-    })));
-    return page(c, '예약 현황', base + '/schedule', () => scheduleView(date, sections));
+    const schedule = await readSchedule(c.env.DB,products,c.req.query());
+    return page(c, '예약 현황', schedulePath, () => scheduleView(schedule));
   });
 
   app.get(base + '/closures', async c => {

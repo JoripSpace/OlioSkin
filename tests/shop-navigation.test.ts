@@ -31,32 +31,31 @@ test('쇼핑몰 메뉴는 주문 상태별 처리 큐와 건수 키를 제공한
 });
 
 test('주문 관리와 결제 설정을 묶고 상품 유형별 메뉴와 주문 상태 선택을 유지한다', () => {
-  const output = String(renderAdminNavigation('/admin/shop/orders?group=return&status=return_requested', new Set(['dashboard','shop','lms','users','media']), { boards: [] }));
+  const output = String(renderAdminNavigation('/admin/shop/orders?group=cancel&status=cancel_requested', new Set(['dashboard','shop','lms','users','media']), { boards: [] }));
   assert.match(output, /data-admin-nav-toggle data-module-id=shop[^>]*[^]*<span>배송 상품<\/span>/);
   assert.match(output, /data-admin-nav-toggle data-module-id=shop[^>]*[^]*<span>주문 관리<\/span>/);
   assert.match(output, /data-admin-nav-toggle data-module-id=shop[^>]*[^]*<span>결제 설정<\/span>/);
-  assert.match(output, /id=admin-subnav-shop-physical/);
+  assert.match(output, /id=admin-subnav-product-physical/);
   assert.match(output, /id=admin-subnav-shop-orders/);
   assert.match(output, /id=admin-subnav-shop-settings/);
-  assert.ok(output.indexOf('id=admin-subnav-lms-operations') < output.indexOf('id=admin-subnav-shop-orders'));
+  assert.ok(output.indexOf('id=admin-subnav-product-vod') > output.indexOf('id=admin-subnav-shop-orders'));
   const parents = [...output.matchAll(/<div class="admin-nav-group ([^"]*)" data-admin-nav-group[^>]*><button[^>]*aria-controls=admin-subnav-([^> ]+)/g)];
   const order = parents.findIndex(([, , id]) => id === 'shop-orders');
   assert.ok(order >= 0);
-  assert.match(parents[order][1], /divider-before/);
-  assert.equal(parents[order + 1]?.[2], 'shop-settings');
-  assert.doesNotMatch(parents[order + 1][1], /divider-before/);
+  assert.equal(parents[order + 1]?.[2], 'product-booking');
+  assert.ok(parents.findIndex(([, , id]) => id === 'shop-settings') > order);
   assert.doesNotMatch(output, /<span>판매 관리<\/span><span class="admin-nav-chevron-wrap"/);
   assert.doesNotMatch(output, /<span>쇼핑몰 홈<\/span>/);
   assert.doesNotMatch(output, /admin-subnav-section|admin-subnav-subsection|처리 필요|배송 진행|취소·반품·교환/);
   assert.doesNotMatch(output, /<span>(요청 처리|취소 요청|취소 완료|반품 요청|반품 진행|반품 완료|교환 요청|교환 진행|교환 완료|환불 대기|환불 완료|구매 확정)<\/span>/);
   assert.match(output, /data-admin-nav-count=actionable/);
-  assert.match(output, /data-admin-nav-group-key=return/);
-  assert.match(output, /href=(?:"\/admin\/shop\/orders\?group=return"|\/admin\/shop\/orders\?group=return) aria-current=(?:"page"|page)/);
+  assert.match(output, /data-admin-nav-group-key=cancel/);
+  assert.match(output, /href=(?:"\/admin\/shop\/orders\?group=cancel"|\/admin\/shop\/orders\?group=cancel) aria-current=(?:"page"|page)/);
   assert.match(output, /class=(?:"admin-subnav-link is-active"|admin-subnav-link is-active)/);
   assert.doesNotMatch(output, /admin-subnav-link is-nested/);
   assert.doesNotMatch(output, /href=""/);
   assert.match(output, /<!-- shop-nav-count:all -->/);
-  assert.match(output, /<!-- shop-nav-count:return_group -->/);
+  assert.match(output, /<!-- shop-nav-count:cancel_refund_pending -->/);
 });
 
 test('상품 등록·편집 상태 옵션의 value에는 상태 키만 저장한다', () => {

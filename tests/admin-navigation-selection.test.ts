@@ -5,7 +5,7 @@ import { ADMIN_CLIENT_JS } from '../src/admin/client.ts';
 import { ADMIN_NAVIGATION_JS } from '../src/admin/navigation-client.ts';
 import { adminLayout, adminListFilters, renderAdminNavigation } from '../src/admin/ui.ts';
 
-const modules = new Set(['dashboard','users','posts','media','shop','lms','inquiries','operations','modules','settings']);
+const modules = new Set(['dashboard','users','posts','media','shop','lms','forms','operations','modules','settings']);
 function selection(path:string) {
   const output = String(adminLayout('검증','본문' as never,path,modules));
   const nav = output.match(/<nav class="admin-nav"[^>]*>([\s\S]*?)<\/nav>/)![1];
@@ -65,19 +65,23 @@ test('each nested admin page selects one specific destination',()=>{
     ['/admin/lms/enrollments?page=2','/admin/lms/learning'],
     ['/admin/lms/learning?state=expired','/admin/lms/learning'],
     ['/admin/users/settings','/admin/users/settings'],
-    ['/admin/inquiries?status=reviewing&page=2','/admin/inquiries?status=reviewing'],
-    ['/admin/shop/orders/new','/admin/shop/orders/new'],
+    ['/admin/forms/submissions?status=reviewing&page=2','/admin/forms/submissions?status=reviewing'],
+    ['/admin/shop/orders/new','/admin/shop/orders'],
     ['/admin/shop/categories?type=physical','/admin/shop/categories?type=physical'],
     ['/admin/shop/categories?type=digital','/admin/shop/categories?type=digital'],
     ['/admin/shop/categories?type=service','/admin/shop/categories?type=service'],
     ['/admin/shop/categories?type=vod','/admin/shop/categories?type=vod'],
     ['/admin/shop/products/example?type=physical','/admin/shop?type=physical'],
     ['/admin/shop/orders?status=paid','/admin/shop/orders?status=paid'],
-    ['/admin/shop/orders?group=return&status=return_requested','/admin/shop/orders?group=return'],
+    ['/admin/shop/orders?group=cancel&status=cancel_requested','/admin/shop/orders?group=cancel'],
   ]);
   for(const [path,expected] of cases) {
     const {nav,current}=selection(path);
     assert.deepEqual(current,[expected],path);
+    if (expected==='/admin/lms/learning') {
+      assert.match(nav,/class="admin-nav-parent is-active"[^>]*href=\/admin\/lms\/learning aria-current=page/);
+      continue;
+    }
     assert.equal([...nav.matchAll(/<a\b[^>]*class="admin-subnav-link(?: is-nested)? is-active"[^>]*aria-current=page/g)].length, 1, path);
     assert.equal([...nav.matchAll(/class="admin-nav-parent admin-nav-toggle is-active"/g)].length,1,path);
   }
@@ -104,11 +108,12 @@ test('settings destinations share one sidebar group and respect module visibilit
 test('manual orders belong to orders, and disabled learning destinations are absent',()=>{
   const {nav}=selection('/admin/shop/orders/new');
   const orders=nav.match(/id=admin-subnav-shop-orders[^>]*>([\s\S]*?)<\/div>/)![1];
-  const learning=nav.match(/id=admin-subnav-lms-operations[^>]*>([\s\S]*?)<\/div>/)![1];
-  assert.match(orders,/주문 추가/);
+  const learning=nav.match(/id=admin-subnav-product-vod[^>]*>([\s\S]*?)<\/div>/)![1];
+  assert.match(orders,/전체 주문/);
+  assert.doesNotMatch(orders,/주문 추가/);
   assert.doesNotMatch(learning,/주문 추가/);
   const disabled=String(adminLayout('주문','본문' as never,'/admin/shop/orders',new Set(['shop','users','dashboard'])));
-  assert.match(disabled,/주문 추가/);
+  assert.match(disabled,/주문 관리/);
   assert.doesNotMatch(disabled,/admin-subnav-lms/);
 });
 
@@ -116,14 +121,14 @@ test('the live sidebar chooses one course destination from permitted modules', (
   const catalog = String(renderAdminNavigation('/admin/lms/courses/new?from=shop', modules, { boards: [] }));
   assert.doesNotMatch(catalog, /id=admin-subnav-lms(?: |>|&gt;)/);
   assert.match(catalog, /href=\/admin\/lms\/courses\/new\?from=shop aria-current=page/);
-  const learning = catalog.match(/id=admin-subnav-lms-operations[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '';
-  assert.deepEqual([...learning.matchAll(/<span>([^<]+)<\/span>/g)].map(match => match[1]), ['강의 목록', '강의 등록', '수강권 목록', '수강권 등록', '카테고리', '수강생 관리']);
+  const learning = catalog.match(/id=admin-subnav-product-vod[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? '';
+  assert.deepEqual([...learning.matchAll(/<span>([^<]+)<\/span>/g)].map(match => match[1]), ['강의 목록', '강의 등록', '수강권 목록', '수강권 등록', '카테고리']);
   assert.doesNotMatch(catalog, /id=admin-subnav-shop-vod/);
   const customers = String(renderAdminNavigation('/admin/inquiries', new Set([...modules, 'forms']), { boards: [] }));
   const positions = [...customers.matchAll(/data-admin-nav-group data-module-id=([^\s>]+)/g)].map(match => match[1]);
   assert.ok(!positions.includes('dashboard'));
-  assert.equal(positions.indexOf('forms') + 1, positions.indexOf('inquiries'));
-  assert.match(customers, /admin-nav-group divider-before [^"]*" data-admin-nav-group/);
+  assert.ok(positions.includes('forms') && !positions.includes('inquiries'));
+  assert.match(customers, /admin-nav-section-title">고객 관리/);
 
   const instructorModules = new Set([...modules].filter(module => module !== 'shop'));
   const standalone = String(renderAdminNavigation('/admin/lms/courses/new', instructorModules, { boards: [] }));

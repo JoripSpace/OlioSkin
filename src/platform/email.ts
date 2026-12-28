@@ -110,7 +110,7 @@ function emailSiteSettings() {
   const adminBaseUrl = String(siteConfig.adminBaseUrl ?? '').trim().replace(/\/+$/, '');
   return {
     emailDomain,
-    adminUrl: adminBaseUrl ? `${adminBaseUrl}/inquiries` : '',
+    adminUrl: adminBaseUrl ? `${adminBaseUrl}/forms/submissions` : '',
   };
 }
 
@@ -267,16 +267,16 @@ function inquiryMessage(settings: InquiryEmailSettings, item: { publicCode: stri
   const { emailDomain, adminUrl } = emailSiteSettings();
   const subject = `${settings.subjectPrefix}${item.subject}`.trim();
   const text = [
-    '새 상담문의가 접수되었습니다.',
+    '새 제출 내역이 있습니다.',
     '',
     `접수번호: ${item.publicCode}`,
     `분류: ${item.category}`,
     `제목: ${item.subject}`,
-    `이름: ${contact.name}`,
+    ...(contact.name || contact.phone || contact.email ? [`이름: ${contact.name}`,
     `연락처: ${contact.phone}`,
     `이메일: ${contact.email || '입력하지 않음'}`,
     '',
-    '문의 내용',
+    '문의 내용'] : []),
     item.body,
     ...(adminUrl ? ['', `관리자 화면: ${adminUrl}`] : []),
   ].join('\n');
@@ -326,6 +326,15 @@ export async function processInquiryEmailOutbox(env: AppEnv['Bindings']) {
   const settings = await readInquiryEmailSettings(env.DB, env.DATA_ENCRYPTION_KEY);
   if (!inquiryEmailReady(settings)) return { examined: 0, completed: 0 };
   return processOutboxBatch(env.DB, {
+    'email.form_received': async (event) => {
+      const item = await env.DB.prepare('SELECT f.title FROM form_submissions s JOIN forms f ON f.id=s.form_id WHERE s.id=?')
+        .bind(event.aggregateId).first<{title:string}>();
+      if (!item) return;
+      await sendInquiryEmail(settings, {
+        publicCode: event.aggregateId, category: '폼 접수', subject: item.title,
+        body: '제출 내용은 관리자 화면에서 확인해 주세요.',
+      }, { name:'', phone:'', email:'' });
+    },
     'email.inquiry_received': async (event) => {
       const item = await env.DB.prepare(
         'SELECT public_code,category,subject,body,contact_cipher FROM inquiries WHERE id=?',
