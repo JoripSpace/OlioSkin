@@ -1,3 +1,6 @@
+import { batchedPages } from '../src/admin/read-batch.ts';
+import { adminRoles, hasPermission, permissionForModule } from '../src/admin/permissions.ts';
+import { createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -5,16 +8,20 @@ import test from 'node:test';
 import app from '../src/index.ts';
 import { encryptJson } from '../src/security.ts';
 import { submitForm, type FormRow } from '../src/modules/forms/service.ts';
-import { normalizeModuleIds } from '../src/admin/modules.ts';
+import { normalizeModuleIds, adminModules, retainedAdminModules } from '../src/admin/modules.ts';
 
 function fixture() {
-  const actor = {username:'tester',role:'super_admin',setup_completed:1};
   const sqlite = new DatabaseSync(':memory:');
   for (const file of readdirSync(new URL('../migrations/', import.meta.url)).sort()) {
     if (/^0\d+_.*\.sql$/.test(file)) {
       sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
     }
   }
+  sqlite.exec("INSERT INTO admin_accounts(username,password_salt,password_hash,updated_at,role) VALUES('tester','fake','fake',1,'super_admin')");
+  sqlite.prepare("INSERT INTO admin_sessions(session_hash,admin_username,expires_at,created_at) VALUES(?,'tester',?,1)")
+    .run(createHmac('sha256','local-test').update('a'.repeat(64)).digest('hex'), Date.now()+3600000);
+  const actor = { set role(role: string) { sqlite.prepare("UPDATE admin_accounts SET role=? WHERE username='tester'").run(role); } };
+  const reads: string[] = [];
   type Value = string | number | null;
   const DB = {
     prepare(sql: string) {
@@ -22,16 +29,20 @@ function fixture() {
       function bound(values: Value[]) {
         return {
           bind: (...parameters: Value[]) => bound(parameters),
-          async first<T>() { if (sql.includes('FROM admin_sessions')) return actor as T;
-            return (statement.get(...values) || null) as T | null; },
-          async all<T>() { return { results: statement.all(...values) as T[] }; },
+          async first<T>(column?: string) {
+            reads.push(sql);
+            const row = statement.get(...values);
+            return ((column ? row?.[column] : row) ?? null) as T | null;
+          },
+          async all<T>() { reads.push(sql); return { results: statement.all(...values) as T[] }; },
           async run() { return this.execute(); },
-          execute() { return { meta: statement.run(...values) }; }
+          execute() { if (statement.columns().length) return { results: statement.all(...values) }; return { meta: statement.run(...values) }; }
         };
       }
       return bound([]);
     },
     async batch(statements: { execute(): unknown }[]) {
+      reads.push('batch');
       sqlite.exec('BEGIN');
       try {
         const results = statements.map((statement) => statement.execute());
@@ -58,7 +69,7 @@ function fixture() {
       method, headers:{Origin:'http://localhost',Cookie:'admin_session='+'a'.repeat(64),'Content-Type':'application/json','Idempotency-Key':key},
       body:body ? JSON.stringify(body):undefined,
     },env);
-  return {sqlite,request,actor,DB};
+  return {sqlite,request,actor,DB,reads};
 }
 
 const definition = {title:'기본 폼',slug:'contact',fields:[{key:'question',label:'질문',type:'text',required:true}],enabled:true,consent_text:'consent',capacity:1,reply_enabled:true};
@@ -249,6 +260,12 @@ test('schedule links count distinct seat-holding orders and filter the list and 
   reserve('cancel','first','14:00',day,'cancelled');
   reserve('other','other');
   reserve('daily','daily','');
+  sqlite.exec("INSERT INTO payments(id,order_id,provider,status,amount,created_at,updated_at) VALUES('pay','one','manual','paid',100,1,1)");
+  const detail = await request('/admin/shop/orders/one');
+  assert.equal(detail.status,200);
+  const detailHtml = await detail.text();
+  assert.match(detailHtml,/SLOT-one/);
+  assert.match(detailHtml,/2027-01-02/);
   const html=await (await request('/admin/shop/bookings/schedule?date='+day)).text();
   assert.ok(html.includes('4 / 10명') && !html.includes('SLOT-one'));
   const links=[...html.matchAll(/href="([^"]+slotProduct=[^"]+)">주문 (\d+)건 보기/g)];
@@ -267,4 +284,115 @@ test('schedule links count distinct seat-holding orders and filter the list and 
       if (path===url) assert.ok(text.includes('name="slotTime"') && text.includes('name="slotProduct"'));
     }
   }
+});
+
+test('authenticated admin reads share one request snapshot and recheck session, language and permissions', async () => {
+  const {sqlite,request,actor,reads} = fixture();
+  sqlite.exec(`UPDATE site_settings SET setting_value='["dashboard","settings","shop","forms","posts","media","users"]' WHERE setting_key='enabled_modules'`);
+  for (const path of ['/admin/forms','/admin/forms/submissions','/admin/shop/orders']) {
+    reads.length = 0;
+    const response = await request(path);
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('Cache-Control') ?? '',/no-store/);
+    const html = await response.text();
+    assert.match(html,/admin-navigation:start|data-admin-side/);
+    assert.match(reads[0], /FROM admin_sessions/);
+    assert.deepEqual(reads.slice(1),['batch'],path);
+  }
+  reads.length = 0;
+  assert.equal((await request('/admin')).status,302);
+  assert.equal(reads.length,1);
+  assert.equal((await request('/admin/shop/dashboard')).status,200);
+  sqlite.exec("UPDATE admin_accounts SET interface_locale='en'");
+  assert.match(await (await request('/admin/forms')).text(), /lang="en"/);
+  actor.role='editor';
+  assert.equal((await request('/admin/shop/orders')).status,403);
+  sqlite.exec("UPDATE admin_accounts SET status='disabled'");
+  const denied = await request('/admin/forms');
+  assert.match(denied.headers.get('Location') || '',/^\/admin\/login/);
+  sqlite.exec("UPDATE admin_accounts SET status='active'; UPDATE admin_sessions SET expires_at=0");
+  assert.match((await request('/admin/forms')).headers.get('Location') || '',/^\/admin\/login/);
+});
+
+test('enabled admin menu links load with fresh counts and no shared cache',async()=>{
+  const {sqlite,request,reads,actor}=fixture();
+  const enabled = [...new Set([...adminModules.map(m=>m.id),...retainedAdminModules])];
+  sqlite.prepare("UPDATE site_settings SET setting_value=? WHERE setting_key='enabled_modules'").run(JSON.stringify(enabled));
+  const shell = await (await request('/admin/shop/dashboard')).text();
+  const side = shell.match(/<aside [^>]*data-admin-side[\s\S]*?<\/aside>/)?.[0] ?? '';
+  const links = new Set([...side.matchAll(/href="?(\/admin\/[^"\s>]+)/g)].map(m=>m[1].replaceAll('&amp;','&')));
+  assert.ok(links.size>=50, 'the full sidebar should be present');
+  for (const link of links) {
+    reads.length=0;
+    const res=await request(link);
+    assert.equal(res.status,200,link);
+    assert.match(res.headers.get('Cache-Control')||'',/private, no-store/);
+    const page = await res.text();
+    assert.equal((page.match(/data-admin-side\b/g)??[]).length,1,link);
+    if (batchedPages.has(link.split('?')[0]) && !link.endsWith('/schedule')) {
+      const filteredBoard = link.startsWith('/admin/posts?board=');
+      if (filteredBoard) assert.match(reads[1], /FROM boards/i, link);
+      assert.equal(reads.length, filteredBoard ? 3 : 2, link);
+      assert.equal(reads.at(-1), 'batch', link);
+    }
+  }
+  for (const role of adminRoles) {
+    actor.role=role;
+    for (const [page,module] of [['shop/orders','shop'],['forms/submissions','forms'],['users','users'],['lms/learning','lms'],['media','media'],['operations','operations'],['posts','posts']]) {
+      const allowed=hasPermission(role,permissionForModule(module,'read')!);
+      const response=await request('/admin/'+page);
+      assert.equal(response.status,allowed?200:403,role+' '+page);
+    }
+  }
+  assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+
+function seedCourses(sqlite: DatabaseSync, n: number, lessons: number) {
+  sqlite.exec(`INSERT INTO courses(id,slug,title,status,created_at,updated_at) VALUES('course','course','Example','published',1,1);
+    WITH RECURSIVE rows(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM rows WHERE i<${lessons})
+      INSERT INTO lessons(id,course_id,title,status,created_at,updated_at) SELECT 'L'||i,'course','Lesson '||i,'published',1,1 FROM rows;
+    INSERT INTO lesson_assessments(id,lesson_id,title,status,required_to_pass,created_at,updated_at)
+      VALUES('exam','L1','Quiz','published',1,1,1);
+    WITH RECURSIVE rows(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM rows WHERE i<${n})
+      INSERT INTO users(id,name,email,created_at,updated_at) SELECT 'user'||i,'Student '||i,'user'||i||'@example.test',i,1 FROM rows;
+    INSERT INTO enrollments(id,user_id,course_id,status,enrolled_at,completed_at)
+      SELECT id,id,'course','active',created_at,CASE WHEN created_at%10=0 THEN created_at END FROM users;
+    INSERT INTO course_access_grants(id,user_id,course_id,enrollment_id,source_type,source_id,status,created_at,updated_at)
+      SELECT id,id,'course',id,'admin',id,'active',1,1 FROM users;
+    INSERT INTO lesson_progress(enrollment_id,lesson_id,completed_at,updated_at)
+      SELECT id,'L1',1,1 FROM users;
+    INSERT INTO lesson_assessment_attempts(id,assessment_id,enrollment_id,user_id,score,passed,answers_json,review_json,created_at)
+      SELECT id,'exam',id,id,100,1,'[]','[]',2 FROM users;`);
+}
+
+test('learning pages and exports calculate matching progress after pagination and state filters',async()=>{
+  const {sqlite,request}=fixture();
+  sqlite.exec("UPDATE site_settings SET setting_value='[\"dashboard\",\"users\",\"lms\",\"settings\"]' WHERE setting_key='enabled_modules'");
+  seedCourses(sqlite,35,2);
+  const first=await (await request('/admin/lms/learning')).text();
+  assert.equal((first.match(/2 \/ 3<\/td>/g)??[]).length,30);
+  const next=await (await request('/admin/lms/learning?page=2')).text();
+  assert.equal((next.match(/2 \/ 3<\/td>/g)??[]).length,5);
+  assert.match(next,/user1@example\.test/);
+  assert.doesNotMatch(first,/user1@example\.test/);
+  for(const [filter,count] of [['state=attention',32],['state=finished',3],['course=course&q=Student%2035',1],['state=scheduled',0]] as const){
+    const page=await (await request('/admin/lms/learning?'+filter)).text();
+    const csv=await (await request('/admin/lms/learning.csv?'+filter)).text();
+    assert.equal((page.match(/2 \/ 3<\/td>/g)??[]).length,Math.min(30,count));
+    assert.equal(csv.split('\r\n').length-1,count);
+  }
+});
+
+test('navigation batch failures do not hide the primary list',async()=>{
+  const {DB,request}=fixture();
+  const batch=DB.batch.bind(DB);
+  let failed=false;
+  DB.batch=async statements=>{
+    if (!failed) {failed=true;throw new Error('simulated unavailable navigation batch');}
+    return batch(statements);
+  };
+  const res=await request('/admin/forms/submissions');
+  assert.equal(res.status,200);
+  assert.match(await res.text(),/REF123/);
+  assert.equal(failed,true);
 });

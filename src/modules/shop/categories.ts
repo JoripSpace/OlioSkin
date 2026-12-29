@@ -3,11 +3,15 @@ export type ProductCategoryOption = { id: string; name: string };
 /** 예약 상품은 서비스 상품의 한 갈래라서 카테고리를 서비스와 함께 쓴다. */
 export const categoryScope = (type: string) => type === 'booking' ? 'service' : type;
 
-export async function readProductCategoryOptions(db: D1Database, requestedType: string, enabledOnly = true) {
+export function categoryOptionsQuery(db: D1Database, requestedType: string, enabledOnly = true) {
   const type = categoryScope(requestedType);
-  const { results } = await db.prepare(`SELECT id,name FROM product_categories
+  return db.prepare(`SELECT id,name FROM product_categories
     WHERE (?='' OR catalog_type IS NULL OR catalog_type=?) AND (?=0 OR enabled=1)
-    ORDER BY sort_order,name,id`).bind(type,type,enabledOnly?1:0).all<ProductCategoryOption>();
+    ORDER BY sort_order,name,id`).bind(type,type,enabledOnly?1:0);
+}
+
+export async function readProductCategoryOptions(db: D1Database, requestedType: string, enabledOnly = true) {
+  const { results } = await categoryOptionsQuery(db,requestedType,enabledOnly).all<ProductCategoryOption>();
   return results;
 }
 

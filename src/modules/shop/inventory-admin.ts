@@ -1,3 +1,4 @@
+import { readBatch } from '../../admin/read-batch.ts';
 import { tAdmin, adminHtml as html, withAdminLocale } from '../../admin/locale.ts';
 
 import type { Hono } from 'hono';
@@ -114,15 +115,19 @@ export function registerInventoryPage(app: Hono<AppEnv>) {
     }
     if (stock) conditions.push(stockFilters[stock]);
     const where = conditions.join(' AND ');
-    const total = await c.env.DB.prepare(`SELECT COUNT(*) AS count FROM products WHERE ${where}`)
-      .bind(...bindings).first<number>('count') ?? 0;
-    const requestedPage = Number(c.req.query('page'));
-    const lastPage = Math.max(1, Math.ceil(total / pageSize));
-    const page = Number.isSafeInteger(requestedPage) ? Math.min(lastPage, Math.max(1, requestedPage)) : 1;
-    const { results } = await c.env.DB.prepare(`
+    const requested = Number(c.req.query('page'));
+    const requestedPage = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
+    const list = (page:number) => c.env.DB.prepare(`
       SELECT id, name, sku, stock_quantity, reserved_quantity, low_stock_threshold FROM products
       WHERE ${where} ORDER BY ${availableStock}, name, id LIMIT ? OFFSET ?
-    `).bind(...bindings, pageSize, (page - 1) * pageSize).all<InventoryItem>();
+    `).bind(...bindings, pageSize, (page - 1) * pageSize);
+    const [counts, rows] = await readBatch<[{count:number},InventoryItem]>(c, [
+      c.env.DB.prepare(`SELECT COUNT(*) AS count FROM products WHERE ${where}`).bind(...bindings),
+      list(requestedPage),
+    ]);
+    const total = counts.results[0]?.count ?? 0;
+    const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)));
+    const { results } = page === requestedPage ? rows : await list(page).all<InventoryItem>();
     const canAdjust = hasPermission(c.get('adminActor').role, 'shop.manage');
     const filtered = Boolean(search || stock);
     return c.html(withAdminLocale(c.get('adminLocale'), () => adminLayout(tAdmin('재고 관리'), html`

@@ -1,3 +1,4 @@
+import { readBatch } from '../../admin/read-batch.ts';
 import { tAdmin, adminHtml as html, withAdminLocale } from '../../admin/locale.ts';
 import { formInbox, categoryName } from './inbox.ts';
 import { inquiryEmailReady, readInquiryEmailSettings, processInquiryEmailOutbox } from '../../platform/email.ts';
@@ -155,12 +156,12 @@ export function registerApplicationForms(app:Hono<AppEnv>){
       FROM forms f WHERE title LIKE ?
       UNION ALL SELECT 'site:'||category,category,NULL,NULL,MAX(created_at),COUNT(*) FROM inquiries WHERE category LIKE ? GROUP BY category`;
     const search = '%'+q+'%';
-    const [rows,count] = await Promise.all([
-      c.env.DB.prepare(query+' ORDER BY created_at DESC,id LIMIT ? OFFSET ?').bind(search,search,size,(page-1)*size)
-        .all<{id:string;title:string;slug:string|null;enabled:number|null;submission_count:number}>(),
-      c.env.DB.prepare('SELECT COUNT(*) count FROM ('+query+')').bind(search,search).first<{count:number}>(),
+    type FormListRow = {id:string;title:string;slug:string|null;enabled:number|null;submission_count:number};
+    const [rows,count] = await readBatch<[FormListRow,{count:number}]>(c, [
+      c.env.DB.prepare(query+' ORDER BY created_at DESC,id LIMIT ? OFFSET ?').bind(search,search,size,(page-1)*size),
+      c.env.DB.prepare('SELECT (SELECT COUNT(*) FROM forms WHERE title LIKE ?) + (SELECT COUNT(DISTINCT category) FROM inquiries WHERE category LIKE ?) AS count').bind(search,search),
     ]);
-    const total = count?.count || 0;
+    const total = count.results[0]?.count || 0;
     return c.html(withAdminLocale(c.get('adminLocale'), () => adminLayout(tAdmin('폼 목록'), html`
       ${adminListHeading('폼 목록','사이트 연결 폼은 홈페이지에서 항목을 수정합니다. 폼을 여러 개 선택하면 제출 내역을 모아 볼 수 있습니다.',total,
         manage ? html`<a class="button" href="/admin/forms/new">폼 만들기</a>` : '')}

@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { pbkdf2Async } from '@noble/hashes/pbkdf2.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { readAdminLocale } from './admin/locale.ts';
 import { isAdminRole } from './admin/permissions.ts';
 import type { AdminActor, AppEnv, UserActor } from './types.ts';
 
@@ -109,20 +110,29 @@ export function isSameOrigin(c: Context<AppEnv>) {
   return c.req.header('Origin') === new URL(c.req.url).origin;
 }
 
-export async function readAdminSession(c: Context<AppEnv>) {
+export async function readAdminSession(c: Context<AppEnv>, settingKeys: readonly string[] = []) {
   if (!c.env?.DB) return null;
   const token = getCookie(c, sessionCookieName(c.req.url));
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   const sessionHash = await hmac(token, c.env.SESSION_HASH_SALT);
+  // Only the admin middleware requests these small, allowlisted settings.
+  // Keep them on this request, separate from the authenticated actor.
+  const settingsColumn = settingKeys.length
+    ? `,(SELECT json_group_object(setting_key,setting_value) FROM site_settings WHERE setting_key IN (${settingKeys.map(() => '?').join(',')})) admin_settings`
+    : '';
   const session = await c.env.DB.prepare(
-    `SELECT s.session_hash,a.username,a.role,a.setup_completed
+    `SELECT s.session_hash,a.username,a.role,a.setup_completed,a.interface_locale${settingsColumn}
      FROM admin_sessions s
      JOIN admin_accounts a ON a.username=s.admin_username
      WHERE s.session_hash=? AND s.expires_at>? AND a.status='active'`,
   )
-    .bind(sessionHash, Date.now())
-    .first<{ session_hash: string; username: string; role: string; setup_completed: number }>();
+    .bind(...settingKeys, sessionHash, Date.now())
+    .first<{ session_hash: string; username: string; role: string; setup_completed: number; interface_locale: string | null; admin_settings?: string }>();
   if (!session || !isAdminRole(session.role)) return null;
+  if (settingKeys.length) {
+    c.set('adminSettings', JSON.parse(session.admin_settings ?? '{}'));
+    c.set('adminLocale', readAdminLocale(c, session.interface_locale));
+  }
   return {
     username: session.username,
     role: session.role,

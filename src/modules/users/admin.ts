@@ -1,3 +1,4 @@
+import { readBatch } from '../../admin/read-batch.ts';
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH, isValidNewPassword } from '../../lib/password-policy.ts';
 import { tAdmin, adminHtml as html, withAdminLocale } from '../../admin/locale.ts';
 import { Hono } from 'hono';
@@ -443,14 +444,24 @@ export function registerUserAdminPages(app: Hono<AppEnv>) {
     if (kind) { clauses.push('kind=?'); values.push(kind); }
     if (status && (status in userStatusLabels || status in adminStatusLabels)) { clauses.push('status=?'); values.push(status); }
     const where = clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '';
-    const records = `(SELECT 'member' AS kind,id,NULL AS username,name,email,NULL AS role,status,email_verified_at,NULL AS setup_completed,last_login_at,created_at FROM users UNION ALL SELECT 'admin' AS kind,username AS id,username,display_name AS name,'' AS email,role,status,NULL AS email_verified_at,setup_completed,last_login_at,created_at FROM admin_accounts)`;
-    const [result,totalRow,metaFields] = await Promise.all([
+    const members = `SELECT 'member' AS kind,id,NULL AS username,name,email,NULL AS role,status,email_verified_at,NULL AS setup_completed,last_login_at,created_at FROM users`;
+    const admins = `SELECT 'admin' AS kind,username AS id,username,display_name AS name,'' AS email,role,status,NULL AS email_verified_at,setup_completed,last_login_at,created_at FROM admin_accounts`;
+    const records = `(${members} UNION ALL ${admins})`;
+    const end = page * pageSize;
+    // The first N rows of the merged list can only come from the first N of each source.
+    const recent = `(SELECT * FROM (${members} ORDER BY created_at DESC,id LIMIT ?)
+      UNION ALL SELECT * FROM (${admins} ORDER BY created_at DESC,username LIMIT ?))`;
+    const [result,total,fields] = await readBatch<[MemberListRow,{count:number},UserMetaField]>(c, [
       c.env.DB.prepare(
-        `SELECT kind,id,username,name,email,role,status,email_verified_at,setup_completed,last_login_at,created_at FROM ${records} AS records${where} ORDER BY created_at DESC,kind ASC,id ASC LIMIT ? OFFSET ?`,
-      ).bind(...values, pageSize, (page - 1) * pageSize).all<MemberListRow>(),
-      c.env.DB.prepare(`SELECT COUNT(*) count FROM ${records} AS records${where}`).bind(...values).first<{ count: number }>(),
-      canManageUsers ? listUserMetaFields(c.env.DB, false) : Promise.resolve([] as UserMetaField[]),
+        `SELECT kind,id,username,name,email,role,status,email_verified_at,setup_completed,last_login_at,created_at FROM ${where ? records : recent} AS records${where} ORDER BY created_at DESC,kind ASC,id ASC LIMIT ? OFFSET ?`,
+      ).bind(...(where ? values : [end,end]), pageSize, (page - 1) * pageSize),
+      where ? c.env.DB.prepare(`SELECT COUNT(*) count FROM ${records} AS records${where}`).bind(...values)
+        : c.env.DB.prepare('SELECT (SELECT count(*) FROM users)+(SELECT count(*) FROM admin_accounts) count'),
+      canManageUsers
+        ? c.env.DB.prepare('SELECT f.*,0 AS value_count FROM user_meta_fields f WHERE enabled=1 ORDER BY f.sort_order,f.created_at,f.id')
+        : c.env.DB.prepare('SELECT 1 WHERE 0'),
     ]);
+    const totalRow = total.results[0], metaFields = fields.results;
     const drawerEntity = c.req.query('entity') === 'admin' && isSuperAdmin(actor.role) ? 'admin' : 'member';
     let drawerMarkup: ReturnType<typeof adminDrawer> | '' = canManageUsers
       ? withAdminLocale(c.get('adminLocale'), () => userCreateDrawer(metaFields, drawerQuery === 'add', drawerEntity, isSuperAdmin(actor.role)))

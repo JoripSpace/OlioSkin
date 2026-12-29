@@ -19,6 +19,6 @@ export function memoryD1(includeSite=false){
     };
     return statement;
   }
-  const db={prepare,async batch(statements:ReturnType<typeof prepare>[]){sqlite.exec('BEGIN');try{const results=[];for(const statement of statements)results.push(await statement.run());sqlite.exec('COMMIT');return results;}catch(error){sqlite.exec('ROLLBACK');throw error;}}};
+  const db={prepare,async batch(statements:ReturnType<typeof prepare>[]){sqlite.exec('BEGIN');try{const results=[];for(const statement of statements)results.push(sqlite.prepare(statement.sql).columns().length ? await statement.all() : await statement.run());sqlite.exec('COMMIT');return results;}catch(error){sqlite.exec('ROLLBACK');throw error;}}};
   return {db:db as unknown as D1Database,sqlite,close:()=>sqlite.close()};
 }

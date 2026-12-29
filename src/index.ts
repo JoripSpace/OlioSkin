@@ -84,10 +84,12 @@ import {
 import { auditFor, auditStatement } from './admin/audit.ts';
 import { adminAuthHref, adminReturnTo, redirectToAdminAuth, requireApiPermission, requireEnabledModule, requireModulePage, requirePagePermission } from './admin/access.ts';
 import { hasPermission, isSuperAdmin, permissionForModule, type AdminPermission, type AdminRole } from './admin/permissions.ts';
-import { adminLandingPages, adminLandingSettingKey, adminNavigation, adminSettingsSections, buildInquiryNavCounts, buildShopNavCounts, formatAdminNavCount, readEnabledModuleIds, validateModuleConfiguration, fixedAdminModules, retainedAdminModules, moduleConfigurationMessage, normalizeModuleIds, parseProductMenuTypes, parseStoredProductMenuTypes, productMenuSettingKey } from './admin/modules.ts';
+import { adminLandingPages, adminLandingSettingKey, adminNavigation, adminSettingsSections, coursePassListHref, formatAdminNavCount, parseEnabledModuleIds, readEnabledModuleIds, validateModuleConfiguration, fixedAdminModules, retainedAdminModules, moduleConfigurationMessage, normalizeModuleIds, parseProductMenuTypes, parseStoredProductMenuTypes, productMenuSettingKey } from './admin/modules.ts';
 import { mediaPolicyKeys, mediaPolicyFromSettings, mediaPolicyOptions, mediaStorageKeysFromHtml, mediaTypeAllowed, syncMediaUsage, syncMediaUsageList } from './admin/media.ts';
 import { ApiError } from './lib/errors.ts';
 import { sanitizeRichText } from './modules/posts/rich-text.ts';
+import { readBatch, batchedPages } from './admin/read-batch.ts';
+import { navigationQueries } from './admin/navigation-data.ts';
 import { displayOrderKeys, readDisplayOrder, updatedDisplayOrder } from './admin/display-order.ts';
 import { outboxStatement } from './platform/outbox.ts';
 import {
@@ -195,12 +197,21 @@ app.use('*', async (c, next) => {
     || path.startsWith('/courses') || path.startsWith('/api/payments') || path.startsWith('/media/attachments/');
   const internal = internalCmsRequests.get(c.req.raw);
   if (internal) c.set('userSession', internal.userSession);
-  const [enabledModules, shellActor] = await Promise.all([
-    internal ? new Set(internal.enabledModuleIds) : readEnabledModuleIds(needsModuleContext ? c.env?.DB : undefined),
-    isAdminRequest ? readAdminSession(c) : Promise.resolve(null),
-  ]);
+  const adminPage = path === '/admin' || path.startsWith('/admin/');
+  const settingKeys = ['enabled_modules'];
+  if (adminPage) {
+    settingKeys.push(productMenuSettingKey, displayOrderKeys.menu);
+    if (path === '/admin') settingKeys.push(adminLandingSettingKey);
+    if (path === '/admin/modules') settingKeys.push(displayOrderKeys.features);
+    if (path === '/admin/media') settingKeys.push(...mediaPolicyKeys);
+    if (path === '/admin/shop' || path === coursePassListHref || path === '/admin/shop/bookings/schedule' || path === '/admin/shop/bookings/closures') settingKeys.push('admin_catalog_order');
+  }
+  const shellActor = isAdminRequest ? await readAdminSession(c, settingKeys) : null;
+  const enabledModules = internal ? new Set(internal.enabledModuleIds)
+    : shellActor ? parseEnabledModuleIds(c.get('adminSettings').enabled_modules)
+    : await readEnabledModuleIds(needsModuleContext ? c.env?.DB : undefined);
   if (shellActor && !isSuperAdmin(shellActor.role)) enabledModules.delete('modules');
-  if (isAdminRequest) c.set('adminLocale', await readAdminLocale(c, shellActor?.username));
+  if (isAdminRequest && !shellActor) c.set('adminLocale', readAdminLocale(c));
   const requiredModule = moduleForPath(path);
   if (requiredModule && !enabledModules.has(requiredModule)) return c.notFound();
   c.set('enabledModuleIds', enabledModules);
@@ -208,42 +219,13 @@ app.use('*', async (c, next) => {
     c.set('adminActor', shellActor);
     c.set('adminSessionHash', shellActor.sessionHash);
   }
-  const boardPostLinkRowsPromise = path.startsWith('/admin') && shellActor && enabledModules.has('posts') && hasPermission(shellActor.role, 'content.read')
-    ? c.env.DB.prepare(
-      'SELECT slug,name FROM boards WHERE enabled=1 AND admin_menu_posts_enabled=1 ORDER BY name,slug',
-    ).all<{ slug: string; name: string }>().then((result) => result.results).catch(() => [])
-    : Promise.resolve([] as Array<{ slug: string; name: string }>);
-  const shopNavCountsPromise = path.startsWith('/admin') && shellActor && enabledModules.has('shop')
-    ? c.env.DB.prepare(`SELECT
-        (SELECT COUNT(*) FROM orders) AS all_orders,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='pending_payment') AS pending_payment,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='payment_review') AS payment_review,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='paid') AS paid,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status IN ('preparing','ready_to_ship')) AS pre_shipping,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='shipped') AS shipped,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='delivered') AS delivered,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='completed') AS completed,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='cancel_requested') AS cancel_requested,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='cancelled') AS cancelled,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='return_requested') AS return_requested,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='return_in_progress') AS return_in_progress,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='returned') AS returned,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='exchange_requested') AS exchange_requested,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='exchange_in_progress') AS exchange_in_progress,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='exchanged') AS exchanged,
-        (SELECT COUNT(*) FROM orders WHERE workflow_status='failed') AS failed,
-        (SELECT COUNT(*) FROM refunds WHERE status='requested') AS refund_requested,
-        (SELECT COUNT(*) FROM refunds WHERE status='completed') AS refund_completed,
-        (SELECT COUNT(*) FROM products WHERE status='active' AND catalog_type='physical' AND stock_quantity-reserved_quantity<=low_stock_threshold) AS low_stock`).first<Record<string, number>>().then(buildShopNavCounts).catch(() => buildShopNavCounts(null))
-    : Promise.resolve({} as Record<string, number>);
-  const inquiryNavCountsPromise = path.startsWith('/admin') && shellActor && enabledModules.has('forms')
-    ? c.env.DB.prepare(`SELECT COUNT(*) AS all_inquiries,
-        COALESCE(SUM(status='received'),0) AS received,
-        COALESCE(SUM(status='reviewing'),0) AS reviewing,
-        COALESCE(SUM(status='replied'),0) AS replied,
-        COALESCE(SUM(status='closed'),0) AS closed
-        FROM form_inbox`).first<Record<string, number>>().then(buildInquiryNavCounts).catch(() => buildInquiryNavCounts(null))
-    : Promise.resolve({} as Record<string, number>);
+  const needsNavigation = adminPage && shellActor && path !== '/admin' && !path.endsWith('.csv')
+    && !['/admin/login','/admin/setup'].includes(path);
+  if (needsNavigation) {
+    const plan = navigationQueries(c.env.DB, enabledModules, shellActor.role);
+    c.set('navigationPlan', plan);
+    if (!batchedPages.has(path)) c.set('adminNavigation', plan.standalone());
+  }
   await next();
   if (blockedPublicGet) {
     c.res = new Response('Not Found', {
@@ -257,8 +239,9 @@ app.use('*', async (c, next) => {
     let boardPostLinks = '';
     const actor = c.get('adminActor');
     const usesUnifiedNavigation = htmlBody.includes('<!-- admin-navigation:start -->');
-    const boards = usesUnifiedNavigation || htmlBody.includes('<!-- admin-board-post-links -->')
-      ? await boardPostLinkRowsPromise : [];
+    const navigation = await (c.get('adminNavigation') ?? c.get('navigationPlan')?.standalone());
+    const boards = navigation?.boards ?? [];
+    const shopNavCounts: Record<string,number> = navigation?.counts ?? {};
     if (!usesUnifiedNavigation && boards.length) {
       const results = boards;
       boardPostLinks = results.map((board) => {
@@ -289,12 +272,7 @@ app.use('*', async (c, next) => {
       if (id === 'modules' && actor && !isSuperAdmin(actor.role)) return false;
       return !actor || !permission || hasPermission(actor.role, permission);
     }));
-    const [shopCounts, inquiryCounts, navSettings] = await Promise.all([
-      shopNavCountsPromise,
-      inquiryNavCountsPromise,
-      usesUnifiedNavigation ? settings(c.env.DB, [productMenuSettingKey, displayOrderKeys.menu]) : undefined,
-    ]);
-    const shopNavCounts: Record<string, number> = { ...shopCounts, ...inquiryCounts };
+    const navSettings = c.get('adminSettings');
     let rewrittenBody = htmlBody
       .replace(/<!-- admin-navigation:start -->[\s\S]*?<!-- admin-navigation:end -->/, () => withAdminLocale(c.get('adminLocale'), () => String(renderAdminNavigation(c.req.url, visibleModules, {
         boards,
@@ -1172,7 +1150,7 @@ app.get('/admin', async (c) => {
     const permission = permissionForModule(id, 'read');
     return !permission || hasPermission(role, permission);
   }));
-  const landingSettings = await settings(c.env.DB, [adminLandingSettingKey, productMenuSettingKey]);
+  const landingSettings = c.get('adminSettings');
   return c.redirect(adminLandingPath(visibleModules, landingSettings[adminLandingSettingKey], parseStoredProductMenuTypes(landingSettings[productMenuSettingKey])));
 });
 app.get('/admin/dashboard', async (c) => {
@@ -1424,10 +1402,7 @@ async function renderAdminPostList(c: Context<AppEnv>, boardSlug = c.req.query('
   const settingsDrawerOpen = c.req.query('drawer') === 'settings';
   const denied = await requireAdminPage(c, settingsDrawerOpen ? 'content.manage' : 'content.read');
   if (denied) return denied;
-  const [boards, board] = await Promise.all([
-    c.env.DB.prepare('SELECT slug,name FROM boards ORDER BY name,slug').all<{ slug: string; name: string }>(),
-    boardSlug ? getBoard(c.env.DB, boardSlug, true) : null,
-  ]);
+  const board = boardSlug ? await getBoard(c.env.DB, boardSlug, true) : null;
   if (boardSlug && !board) return c.html(withAdminLocale(c.get('adminLocale'), () => adminNotFoundPage()), 404);
   if (board && settingsDrawerOpen) {
     const params = new URLSearchParams({ drawer: 'settings', board: board.slug, tab: c.req.query('tab') || 'basic' });
@@ -1456,10 +1431,12 @@ async function renderAdminPostList(c: Context<AppEnv>, boardSlug = c.req.query('
     : `SELECT id,slug,status,board,category,title,excerpt,approval_status,created_at,updated_at
        FROM posts${where} ORDER BY ${board ? boardPostOrder(board) : 'updated_at DESC,id DESC'} LIMIT ? OFFSET ?`;
   const canManagePosts = hasPermission(c.get('adminActor')!.role, 'content.manage');
-  const [totalRow, result] = await Promise.all([
-    c.env.DB.prepare(`SELECT COUNT(*) count FROM posts${where}`).bind(...values).first<{ count: number }>(),
-    c.env.DB.prepare(listSql).bind(...values, pageSize, (page - 1) * pageSize).all<Record<string, unknown>>(),
+  const [total, result, boards] = await readBatch<[{count:number}, Record<string,unknown>, {slug:string;name:string}]>(c, [
+    c.env.DB.prepare(`SELECT COUNT(*) count FROM posts${where}`).bind(...values),
+    c.env.DB.prepare(listSql).bind(...values, pageSize, (page - 1) * pageSize),
+    c.env.DB.prepare('SELECT slug,name FROM boards ORDER BY name,slug'),
   ]);
+  const totalRow = total.results[0];
   return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminBoardPostsPage(board, boards.results, result.results, { canManagePosts, canPublish: hasPermission(c.get('adminActor').role, 'content.publish'), page, pageSize, total: Number(totalRow?.count || 0), search, filter: status }))));
 }
 app.get('/admin/posts', (c) => renderAdminPostList(c));
@@ -1482,11 +1459,12 @@ app.get('/admin/comments', async (c) => {
     values.push(search, search, search, search);
   }
   const base = `FROM post_comments c JOIN posts p ON p.id=c.post_id JOIN boards b ON b.slug=p.board LEFT JOIN users u ON u.id=c.user_id WHERE ${where.join(' AND ')}`;
-  const [list, totalRow, boards] = await Promise.all([
-    c.env.DB.prepare(`SELECT c.id,c.post_id,c.body,c.status,c.guest_name,c.created_at,p.board,p.title post_title,b.name board_name,u.name user_name ${base} ORDER BY c.created_at DESC,c.id DESC LIMIT ? OFFSET ?`).bind(...values, pageSize, (page - 1) * pageSize).all<Record<string, unknown>>(),
-    c.env.DB.prepare(`SELECT COUNT(*) count ${base}`).bind(...values).first<{ count: number }>(),
-    c.env.DB.prepare('SELECT slug,name FROM boards WHERE enabled=1 ORDER BY name').all<{ slug: string; name: string }>(),
+  const [list, total, boards] = await readBatch<[Record<string,unknown>, {count:number}, {slug:string;name:string}]>(c, [
+    c.env.DB.prepare(`SELECT c.id,c.post_id,c.body,c.status,c.guest_name,c.created_at,p.board,p.title post_title,b.name board_name,u.name user_name ${base} ORDER BY c.created_at DESC,c.id DESC LIMIT ? OFFSET ?`).bind(...values, pageSize, (page - 1) * pageSize),
+    c.env.DB.prepare(`SELECT COUNT(*) count ${base}`).bind(...values),
+    c.env.DB.prepare('SELECT slug,name FROM boards WHERE enabled=1 ORDER BY name'),
   ]);
+  const totalRow = total.results[0];
   return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminCommentsPage(list.results, { page, total: Number(totalRow?.count || 0), pageSize, filter, search, commentsBoard: board, commentsBoards: boards.results, canManageStatus: hasPermission(c.get('adminActor').role, 'content.manage'), canPublish: hasPermission(c.get('adminActor').role, 'content.publish') }))));
 });
 app.get('/admin/cases', async (c) => {
@@ -1579,16 +1557,18 @@ app.get('/admin/media', async (c) => {
   if(usageFilter==='used') clauses.push('EXISTS (SELECT 1 FROM media_usages uf WHERE uf.media_id=m.id)');
   if(usageFilter==='unused') clauses.push('NOT EXISTS (SELECT 1 FROM media_usages uf WHERE uf.media_id=m.id)');
   const where=clauses.join(' AND ');
-  const [list,count,mediaSettings] = await Promise.all([c.env.DB.prepare(
+  const [list,total] = await readBatch<[MediaAssetRow,{count:number}]>(c, [c.env.DB.prepare(
     `SELECT m.id,m.storage_key,m.original_name,m.mime_type,m.file_size,m.width,m.height,m.sha256,
        m.status,m.uploaded_by,m.created_at,m.deleted_at,
        (SELECT COUNT(*) FROM media_usages u WHERE u.media_id=m.id) usage_count
      FROM media_assets m
      WHERE ${where}
      ORDER BY m.created_at DESC LIMIT ? OFFSET ?`,
-  ).bind(...params,pageSize,(page-1)*pageSize).all<MediaAssetRow>(),c.env.DB.prepare(`SELECT COUNT(*) count FROM media_assets m WHERE ${where}`).bind(...params).first<{count:number}>(), settings(c.env.DB, [
-    ...mediaPolicyKeys,
-  ])]);
+  ).bind(...params,pageSize,(page-1)*pageSize),
+    c.env.DB.prepare(`SELECT COUNT(*) count FROM media_assets m WHERE ${where}`).bind(...params),
+  ]);
+  const count = total.results[0];
+  const mediaSettings = c.get('adminSettings');
   return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminMediaPage(list.results,{page,total:Number(count?.count||0),pageSize,search,mediaType,mediaUsage:usageFilter,mediaPolicy:mediaPolicyFromSettings(mediaSettings),mediaUploadOpen:c.req.query('drawer') === 'upload'}))));
 });
 app.get('/admin/media/upload', async (c) => {
@@ -1611,7 +1591,7 @@ app.get('/admin/modules', async (c) => {
   if (!isSuperAdmin(c.get('adminActor').role)) return c.text('최고 관리자만 기능 구성을 변경할 수 있습니다.', 403);
   const tab = c.req.query('order');
   const scope = tab === 'menu' || tab === 'features' ? tab : undefined;
-  const stored = await settings(c.env.DB, [productMenuSettingKey, ...Object.values(displayOrderKeys)]);
+  const stored = c.get('adminSettings');
   const productMenuTypes = parseStoredProductMenuTypes(stored[productMenuSettingKey]);
   return c.html(withAdminLocale(c.get('adminLocale'), () => renderAdminPage(c.get('enabledModuleIds'), () => adminModulesPage(c.get('enabledModuleIds'), productMenuTypes, scope, stored))));
 });

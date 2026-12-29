@@ -1,3 +1,4 @@
+import { readBatch } from '../../admin/read-batch.ts';
 import { tAdmin, adminHtml as html, withAdminLocale } from '../../admin/locale.ts';
 import { Hono } from 'hono';
 
@@ -16,37 +17,21 @@ const groups = {
 type StateFilter = State | keyof typeof groups | '';
 type ReportRow={id:string;user_id:string;name:string;email:string;course_id:string;course_title:string;status:string;enrolled_at:number;starts_at:number|null;expires_at:number|null;last_activity:number|null;required_count:number;completed_count:number;state:State};
 
-const reportCte=`WITH params(now) AS (VALUES(?)),
-lesson_counts AS (
-  SELECT e.id enrollment_id,
-    COUNT(DISTINCT CASE WHEN l.is_required=1 THEN l.id END) required_count,
-    COUNT(DISTINCT CASE WHEN l.is_required=1 AND lp.completed_at IS NOT NULL THEN l.id END) completed_count
-  FROM enrollments e
-  LEFT JOIN lessons l ON l.course_id=e.course_id AND l.status='published' AND l.archived=0
-  LEFT JOIN lesson_progress lp ON lp.enrollment_id=e.id AND lp.lesson_id=l.id
-  GROUP BY e.id
-),
-quiz_counts AS (
-  SELECT e.id enrollment_id,
-    COUNT(DISTINCT CASE WHEN a.status='published' AND a.required_to_pass=1 THEN a.id END) quiz_required,
-    COUNT(DISTINCT CASE WHEN a.status='published' AND a.required_to_pass=1 AND at.passed=1 THEN a.id END) quiz_passed
-  FROM enrollments e
-  LEFT JOIN lessons l ON l.course_id=e.course_id AND l.status='published' AND l.archived=0
-  LEFT JOIN lesson_assessments a ON a.lesson_id=l.id
-  LEFT JOIN lesson_assessment_attempts at ON at.assessment_id=a.id AND at.enrollment_id=e.id
-  GROUP BY e.id
-),
+// Apply pagination before joining lessons and attempts. State filters still see
+// every matching enrollment, including when a CSV spans multiple pages.
+const roster = `SELECT e.id,e.course_id,e.enrolled_at,u.name,u.email,c.title course_title
+  FROM enrollments e JOIN users u ON u.id=e.user_id JOIN courses c ON c.id=e.course_id`;
+const statusCte = (candidates = 'SELECT * FROM enrollments') => `WITH params(now) AS (VALUES(?)),
+candidates AS (${candidates}),
 activity AS (
   SELECT enrollment_id,MAX(activity_at) last_activity FROM (
-    SELECT enrollment_id,MAX(updated_at) activity_at FROM lesson_progress GROUP BY enrollment_id
+    SELECT enrollment_id,MAX(updated_at) activity_at FROM lesson_progress WHERE enrollment_id IN (SELECT id FROM candidates) GROUP BY enrollment_id
     UNION ALL
-    SELECT enrollment_id,MAX(created_at) activity_at FROM lesson_assessment_attempts GROUP BY enrollment_id
+    SELECT enrollment_id,MAX(created_at) activity_at FROM lesson_assessment_attempts WHERE enrollment_id IN (SELECT id FROM candidates) GROUP BY enrollment_id
   ) GROUP BY enrollment_id
 ),
 base AS (
   SELECT e.id,u.id user_id,u.name,u.email,c.id course_id,c.title course_title,e.status,e.enrolled_at,e.starts_at,e.expires_at,activity.last_activity,
-    COALESCE(lc.required_count,0)+COALESCE(qc.quiz_required,0) required_count,
-    COALESCE(lc.completed_count,0)+COALESCE(qc.quiz_passed,0) completed_count,
     CASE
       WHEN e.status='cancelled' THEN 'cancelled'
       WHEN NOT EXISTS(SELECT 1 FROM course_access_grants g WHERE g.enrollment_id=e.id AND g.status='active' AND (g.starts_at IS NULL OR g.starts_at<=params.now) AND (g.expires_at IS NULL OR g.expires_at>params.now)) THEN CASE WHEN EXISTS(SELECT 1 FROM course_access_grants g WHERE g.enrollment_id=e.id AND g.status='active' AND g.starts_at>params.now) THEN 'scheduled' ELSE 'expired' END
@@ -59,13 +44,47 @@ base AS (
       WHEN activity.last_activity IS NULL THEN 'not_started'
       ELSE 'active'
     END state
-  FROM enrollments e JOIN users u ON u.id=e.user_id JOIN courses c ON c.id=e.course_id
+  FROM candidates e JOIN users u ON u.id=e.user_id JOIN courses c ON c.id=e.course_id
   CROSS JOIN params
-  LEFT JOIN lesson_counts lc ON lc.enrollment_id=e.id
-  LEFT JOIN quiz_counts qc ON qc.enrollment_id=e.id
   LEFT JOIN activity ON activity.enrollment_id=e.id
 )
 `;
+
+function reportQuery(active:LearningFilters, now:number, limit:number, offset:number) {
+  const filter=where(active);
+  const page=`${filter.sql} ORDER BY enrolled_at DESC,id LIMIT ? OFFSET ?`;
+  const params=[...filter.values,limit,offset];
+  const source=active.state ? statusCte() : statusCte(
+    `SELECT * FROM enrollments WHERE id IN (SELECT id FROM (${roster}) ${page})`);
+  const sql=`${source},
+selected AS (SELECT * FROM base ${active.state ? page : ''}),
+lesson_counts AS (
+  SELECT e.id enrollment_id,
+    COUNT(DISTINCT CASE WHEN l.is_required=1 THEN l.id END) required_count,
+    COUNT(DISTINCT CASE WHEN l.is_required=1 AND lp.completed_at IS NOT NULL THEN l.id END) completed_count
+  FROM selected e
+  LEFT JOIN lessons l ON l.course_id=e.course_id AND l.status='published' AND l.archived=0
+  LEFT JOIN lesson_progress lp ON lp.enrollment_id=e.id AND lp.lesson_id=l.id
+  GROUP BY e.id
+),
+quiz_counts AS (
+  SELECT e.id enrollment_id,
+    COUNT(DISTINCT CASE WHEN a.status='published' AND a.required_to_pass=1 THEN a.id END) quiz_required,
+    COUNT(DISTINCT CASE WHEN a.status='published' AND a.required_to_pass=1 AND at.passed=1 THEN a.id END) quiz_passed
+  FROM selected e
+  LEFT JOIN lessons l ON l.course_id=e.course_id AND l.status='published' AND l.archived=0
+  LEFT JOIN lesson_assessments a ON a.lesson_id=l.id
+  LEFT JOIN lesson_assessment_attempts at ON at.assessment_id=a.id AND at.enrollment_id=e.id
+  GROUP BY e.id
+),
+report AS (
+  SELECT s.*,lc.required_count+qc.quiz_required required_count,lc.completed_count+qc.quiz_passed completed_count
+  FROM selected s JOIN lesson_counts lc ON lc.enrollment_id=s.id
+  JOIN quiz_counts qc ON qc.enrollment_id=s.id
+)
+SELECT * FROM report ORDER BY enrolled_at DESC,id`;
+  return {sql,values:[now,...params]};
+}
 
 function filters(url:URL){
   const q=(url.searchParams.get('q')??'').trim().slice(0,100);
@@ -111,17 +130,21 @@ export function registerLmsLearningAdminPages(app:Hono<AppEnv>){
   app.get('/admin/lms/learning',async c=>{
     const denied=await requireModulePage(c,'lms');if(denied)return denied;
     const active=filters(new URL(c.req.url)),selectedFilter=where(active),now=Date.now();
-    const [courses,totalRow,rows]=await Promise.all([
-      c.env.DB.prepare(`SELECT id,title FROM courses ORDER BY title,id`).all<{id:string;title:string}>(),
-      c.env.DB.prepare(`${reportCte} SELECT COUNT(*) total FROM base ${selectedFilter.sql}`).bind(now,...selectedFilter.values).first<{total:number}>(),
-      c.env.DB.prepare(`${reportCte} SELECT * FROM base ${selectedFilter.sql} ORDER BY enrolled_at DESC,id LIMIT ? OFFSET ?`).bind(now,...selectedFilter.values,PAGE_SIZE,(active.page-1)*PAGE_SIZE).all<ReportRow>(),
+    const query=reportQuery(active,now,PAGE_SIZE,(active.page-1)*PAGE_SIZE);
+    const count=active.state
+      ? c.env.DB.prepare(`${statusCte()} SELECT COUNT(*) total FROM base ${selectedFilter.sql}`).bind(now,...selectedFilter.values)
+      : c.env.DB.prepare(`SELECT COUNT(*) total FROM (${roster}) ${selectedFilter.sql}`).bind(...selectedFilter.values);
+    const [courses,totals,rows]=await readBatch<[{id:string;title:string},{total:number},ReportRow]>(c,[
+      c.env.DB.prepare('SELECT id,title FROM courses ORDER BY title,id'), count,
+      c.env.DB.prepare(query.sql).bind(...query.values),
     ]);
+    const totalRow=totals.results[0];
     return c.html(withAdminLocale(c.get('adminLocale'), () => reportPage(rows.results,courses.results,Number(totalRow?.total||0),hasPermission(c.get('adminActor').role, 'enrollments.manage'),active)));
   });
   app.get('/admin/lms/learning.csv',async c=>{
     const denied=await requireModulePage(c,'lms');if(denied)return denied;
-    const active=filters(new URL(c.req.url)),selectedFilter=where(active),now=Date.now();
-    const result=await c.env.DB.prepare(`${reportCte} SELECT * FROM base ${selectedFilter.sql} ORDER BY enrolled_at DESC,id LIMIT 5000`).bind(now,...selectedFilter.values).all<ReportRow>();
+    const query=reportQuery(filters(new URL(c.req.url)),Date.now(),5000,0);
+    const result=await c.env.DB.prepare(query.sql).bind(...query.values).all<ReportRow>();
     const quote=(value:unknown)=>`"${String(value??'').replaceAll('"','""')}"`;
     const lines=[['회원','이메일','강의','상태','완료 항목','필수 항목','최근 활동','수강 시작','수강 종료'].map(quote).join(',')];
     for(const row of result.results)lines.push([row.name,row.email,row.course_title,states[row.state],row.completed_count,row.required_count,row.last_activity?new Date(row.last_activity).toISOString():'',row.starts_at?new Date(row.starts_at).toISOString():'',row.expires_at?new Date(row.expires_at).toISOString():'' ].map(quote).join(','));

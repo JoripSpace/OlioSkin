@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildSchedule, nextOperatingDate } from '../src/modules/shop/booking/schedule.ts';
+import { buildSchedule, nextOperatingDate, readSchedule } from '../src/modules/shop/booking/schedule.ts';
 import { monthDays, type BookingProduct, type BookingClosure } from '../src/modules/shop/booking/domain.ts';
 
 const now = Date.parse('2026-12-28T21:00:00+09:00');
@@ -44,4 +44,23 @@ test('seats shared between products are counted once but additional sessions are
   assert.equal(result.days[1].booked,6);
   assert.equal(result.days[1].remaining,6);
   assert.equal(result.days[1].state,'open');
+});
+
+test('a closure shifting the first operating day into February loads February occupancy', async () => {
+  const ranges: string[] = [];
+  const db = {
+    prepare(sql: string) {
+      return { bind(from: string) {
+        return { async all() {
+          if (sql.includes('booking_closures')) return {results:[{...closed,closed_on:'2027-01-30'}]};
+          ranges.push(from);
+          return {results: from==='2027-02-01' ? [{capacity_group:'room',product_id:'class',visit_date:'2027-02-06',session_time:'14:00',booked:3,orders:2}] : []};
+        }};
+      }};
+    },
+  } as unknown as D1Database;
+  const schedule = await readSchedule(db,[product],{},Date.parse('2027-01-28T09:00:00+09:00'));
+  assert.equal(schedule.selected,'2027-02-06');
+  assert.equal(schedule.groups.get('group:room')?.orderCounts.get('14:00'),2);
+  assert.deepEqual(ranges,['2027-01-01','2027-02-01']);
 });

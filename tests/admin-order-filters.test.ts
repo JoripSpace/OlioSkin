@@ -29,20 +29,22 @@ function orderFixture() {
   const enabled = new Set(['dashboard','shop','lms','settings','media','modules','users']);
   const types = new Set(['booking','physical','digital','service']);
   const DB = {
+    batch(queries: {all(): Promise<unknown>}[]) { return Promise.all(queries.map(q => q.all())); },
     prepare(sql: string) {
       assert.match(sql.trim(), /^SELECT/i);
       return {
         args: [] as (string | number)[],
         bind(...args: (string | number)[]) { this.args = args; return this; },
         async first() {
-          if (sql.includes('FROM admin_sessions')) return { username: 'test', role: 'super_admin', setup_completed: 1 };
+          if (sql.includes('FROM admin_sessions')) return { username: 'test', role: 'super_admin', setup_completed: 1,
+            admin_settings: JSON.stringify({ enabled_modules: JSON.stringify([...enabled]), admin_product_menu_types: JSON.stringify([...types]) }) };
           if (sql.includes('site_settings')) return { setting_value: JSON.stringify(sql.includes('enabled_modules') ? [...enabled] : [...types]) };
-          if (sql.includes('FROM orders o LEFT JOIN users')) return db.prepare(sql).get(...this.args);
+          if (sql.includes('FROM orders o')) return db.prepare(sql).get(...this.args);
           return null;
         },
         async all() {
           if (sql.includes('site_settings')) return { results: [{ setting_key: 'admin_product_menu_types', setting_value: JSON.stringify([...types]) }] };
-          return { results: sql.includes('FROM orders o LEFT JOIN users') ? db.prepare(sql).all(...this.args) : [] };
+          return { results: sql.includes('FROM orders o') ? db.prepare(sql).all(...this.args) : [] };
         },
       };
     },

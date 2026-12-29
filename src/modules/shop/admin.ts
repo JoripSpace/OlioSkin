@@ -1,3 +1,4 @@
+import { readBatch } from '../../admin/read-batch.ts';
 import { courseFreeConfirm, courseStatusLabels } from '../lms/sales.ts';
 import { courseTitleWithPasses, coursePassNamesSql } from './course-passes.ts';
 import { tAdmin, adminHtml as html, withAdminLocale, formatAdminWon } from '../../admin/locale.ts';
@@ -7,14 +8,14 @@ import { registerCommerceAdminPages, registerCommerceAdminApi } from './commerce
 import { Hono, type Context } from "hono";
 
 import { bodyLimit } from 'hono/body-limit';
-import { categoryIdsExist, categoryScope, readProductCategoryOptions } from './categories.ts';
+import { categoryOptionsQuery, type ProductCategoryOption, categoryIdsExist, categoryScope, readProductCategoryOptions } from './categories.ts';
 import { bookingDetailsStatement, bookingFieldsSection } from './booking/admin-fields.ts';
 import { normalizePhone, readBookingDetails, type BookingDetails } from './booking/domain.ts';
 import { expireBookingOrders } from './booking/service.ts';
 import { availableOrderActions, bulkOrders, orderActions } from '../../admin/shop/order-bulk.ts';
 import { sharedProductsSql } from './booking/sql.ts';
 import { orderTypes, orderShortcuts, parseOrderFilters } from '../../admin/shop/order-filters.ts';
-import { readProductMenuTypes } from '../../admin/modules.ts';
+import { parseStoredProductMenuTypes, productMenuSettingKey } from '../../admin/modules.ts';
 import { loadBookingOrderPanel, renderBookingOrderPanel } from './booking/admin.ts';
 import { adminProductKinds, courseCatalogCreateHref, courseCatalogEditorHref, freeCourseCatalogCreateHref, coursePassHref, coursePassListHref, productCatalogHref, productCategoriesHref, productRegistrationHref } from '../../admin/modules.ts';
 import { auditFor } from "../../admin/audit.ts";
@@ -328,7 +329,7 @@ function orderListState(item: OrderRow, href: string, canFulfill: boolean) {
 }
 
 async function orderQuery(c: Context<AppEnv>) {
-  const types = [...await readProductMenuTypes(c.env.DB)];
+  const types = [...parseStoredProductMenuTypes(c.get('adminSettings')[productMenuSettingKey])];
   if (c.get('enabledModuleIds').has('lms')) types.push('vod');
   const { filters, clauses, values } = parseOrderFilters(c.req.query(), types);
   if (filters.search) {
@@ -1374,27 +1375,27 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
       offset = (page - 1) * pageSize;
     if (view === "orders") {
       const { where, values, filters } = await orderQuery(c);
-      const [items, count, slotProducts] = await Promise.all([
-        c.env.DB.prepare(
-          `SELECT o.id,o.order_number,o.workflow_status,o.total_amount,o.created_at,u.email user_email,o.user_id,o.customer_snapshot_cipher,
-            (SELECT b.visit_date||CASE WHEN b.session_time<>'' THEN ' '||b.session_time ELSE '' END FROM order_item_bookings b WHERE b.order_id=o.id ORDER BY b.visit_date,b.session_time LIMIT 1) booking_slot,
-            (SELECT b.attendance FROM order_item_bookings b WHERE b.order_id=o.id ORDER BY b.visit_date,b.session_time LIMIT 1) booking_attendance,
-            (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) item_count,
-            (SELECT json_group_array(json_object('product_name',summary.product_name,'quantity',summary.quantity))
-              FROM (SELECT product_name,quantity FROM order_items WHERE order_id=o.id ORDER BY rowid LIMIT 3) summary) item_preview,
-            EXISTS(SELECT 1 FROM order_items i WHERE i.order_id=o.id AND i.requires_shipping=1) requires_shipping,
-            (SELECT p.provider FROM payments p WHERE p.order_id=o.id ORDER BY p.created_at DESC LIMIT 1) provider,
-            (SELECT p.status FROM payments p WHERE p.order_id=o.id ORDER BY p.created_at DESC LIMIT 1) payment_status,
-            (SELECT p.refund_pending_amount FROM payments p WHERE p.order_id=o.id ORDER BY p.created_at DESC LIMIT 1) refund_pending_amount
-           FROM orders o LEFT JOIN users u ON u.id=o.user_id ${where} ORDER BY o.created_at DESC,o.id DESC LIMIT ? OFFSET ?`,
-        )
-          .bind(...values, pageSize, offset)
-          .all<OrderRow & { customer_snapshot_cipher: string | null }>(),
-        c.env.DB.prepare(
-          `SELECT COUNT(*) count FROM orders o LEFT JOIN users u ON u.id=o.user_id${where}`,
-        )
-          .bind(...values)
-          .first<{ count: number }>(),
+      const [[items, count], slotProducts] = await Promise.all([
+        readBatch<[OrderRow & { customer_snapshot_cipher: string | null }, {count:number}]>(c, [
+          c.env.DB.prepare(
+            `SELECT o.id,o.order_number,o.workflow_status,o.total_amount,o.created_at,u.email user_email,o.user_id,o.customer_snapshot_cipher,
+              (SELECT b.visit_date||CASE WHEN b.session_time<>'' THEN ' '||b.session_time ELSE '' END FROM order_item_bookings b WHERE b.order_id=o.id ORDER BY b.visit_date,b.session_time LIMIT 1) booking_slot,
+              (SELECT b.attendance FROM order_item_bookings b WHERE b.order_id=o.id ORDER BY b.visit_date,b.session_time LIMIT 1) booking_attendance,
+              (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) item_count,
+              (SELECT json_group_array(json_object('product_name',summary.product_name,'quantity',summary.quantity))
+                FROM (SELECT product_name,quantity FROM order_items WHERE order_id=o.id ORDER BY rowid LIMIT 3) summary) item_preview,
+              EXISTS(SELECT 1 FROM order_items i WHERE i.order_id=o.id AND i.requires_shipping=1) requires_shipping,
+              payment.provider,payment.status payment_status,payment.refund_pending_amount
+             FROM orders o LEFT JOIN users u ON u.id=o.user_id
+             LEFT JOIN payments payment ON payment.id=(SELECT p.id FROM payments p WHERE p.order_id=o.id ORDER BY p.created_at DESC LIMIT 1)
+             ${where} ORDER BY o.created_at DESC,o.id DESC LIMIT ? OFFSET ?`,
+          )
+            .bind(...values, pageSize, offset),
+          c.env.DB.prepare(
+            `SELECT COUNT(*) count FROM orders o${filters.search ? ' LEFT JOIN users u ON u.id=o.user_id' : ''}${where}`,
+          )
+            .bind(...values),
+        ]),
         filters.slot ? c.env.DB.prepare(`SELECT name FROM products WHERE id IN ${sharedProductsSql('?')} AND status<>'archived' ORDER BY name`)
           .bind(filters.slot.product).all<{name:string}>() : undefined,
       ]);
@@ -1405,7 +1406,7 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
           orders,
           view,
           page,
-          Number(count?.count || 0),
+          Number(count.results[0]?.count || 0),
           pageSize,
           { ...filters, slotNames: slotProducts?.results.map(p => p.name).join(' · '), canFulfillOrders: hasPermission(c.get("adminActor").role, "orders.fulfill"), canAddOrder: hasPermission(c.get("adminActor").role, "payments.manage") },
         )),
@@ -1429,7 +1430,7 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
       clauses.push(clause);
       values.push(...parameters);
     };
-    const catalog = catalogSql(learningEnabled);
+    const catalog = catalogSql(learningEnabled && (!catalogType || catalogType === 'vod'));
     const clauses:string[]=[],values:string[]=[];
     if (passList) {
       clauses.push("catalog.catalog_type='vod'");
@@ -1450,12 +1451,15 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
     const sortKey=Object.hasOwn(sortOptions,sort)?sort as keyof typeof sortOptions:null;
     if(sortKey)catalogQuery.sort=sortKey;
     const where=clauses.length?' WHERE '+clauses.join(' AND '):'';
-    const order = sortKey ? null : await readCatalogOrder(c.env.DB);
-    const [items,count,categories]=await Promise.all([
-      c.env.DB.prepare(`SELECT catalog.* FROM (${catalog}) catalog ${sortKey?'':catalogOrderJoin}${where} ${sortKey?'ORDER BY '+sortOptions[sortKey]+',catalog.row_key':catalogOrderBy} LIMIT ? OFFSET ?`).bind(...(sortKey?[]:[order??'[]']),...values,pageSize,offset).all<ProductRow>(),
-      c.env.DB.prepare(`SELECT count(*) count FROM (${catalog}) catalog${where}`).bind(...values).first<{count:number}>(),
-      readProductCategoryOptions(c.env.DB,catalogType,false),
+    const order = sortKey ? null : c.get('adminSettings')[catalogOrderKey];
+    const positions = !sortKey && order && order !== '[]' ? catalogOrderJoin : '';
+    const ordering = sortKey ? 'ORDER BY '+sortOptions[sortKey]+',catalog.row_key' : positions ? catalogOrderBy : 'ORDER BY catalog.created_at DESC,catalog.id,catalog.row_key';
+    const [items,total,categoryRows]=await readBatch<[ProductRow,{count:number},ProductCategoryOption]>(c, [
+      c.env.DB.prepare(`SELECT catalog.* FROM (${catalog}) catalog ${positions}${where} ${ordering} LIMIT ? OFFSET ?`).bind(...(positions?[order]:[]),...values,pageSize,offset),
+      c.env.DB.prepare(`SELECT count(*) count FROM (${catalog}) catalog${where}`).bind(...values),
+      categoryOptionsQuery(c.env.DB,catalogType,false),
     ]);
+    const count=total.results[0], categories=categoryRows.results;
     const { role } = c.get('adminActor');
     return c.html(withAdminLocale(c.get('adminLocale'), () => shopPage(items.results,[],view,page,Number(count?.count??0),pageSize,{
       catalogType, passList, search, learningEnabled, catalogQuery, categories, created:c.req.query('created')==='1',
@@ -1599,51 +1603,37 @@ export function registerShopAdminPages(app: Hono<AppEnv>) {
       .bind(c.req.param("id"))
       .first<OrderDetail & { reservation_expires_at: number | null }>();
     if (!item) return c.notFound();
-    const [itemResult, historyResult, refundResult, noteResult, grantResult] =
-      await Promise.all([
+    type HistoryRow = { previous_status: string | null; next_status: string; reason: string | null; actor_type: string; created_at: number };
+    type RefundRow = { id: string; amount: number; reason: string; status: string; created_at: number };
+    const [[itemResult, historyResult, refundResult, noteResult, grantResult], bookingPanel] = await Promise.all([
+      readBatch<[OrderItemRow, HistoryRow, RefundRow, OrderNoteRow, DigitalGrantRow]>(c, [
         c.env.DB.prepare(
           `SELECT i.product_name,i.product_sku,i.unit_price,i.quantity,i.requires_shipping,p.catalog_type,
             EXISTS(SELECT 1 FROM order_item_course_snapshots cs WHERE cs.order_item_id=i.id) has_course,
             EXISTS(SELECT 1 FROM order_item_digital_snapshots ds WHERE ds.order_item_id=i.id) has_digital
            FROM order_items i LEFT JOIN products p ON p.id=i.product_id WHERE i.order_id=? ORDER BY i.rowid`,
         )
-          .bind(item.id)
-          .all<OrderItemRow>(),
+          .bind(item.id),
         c.env.DB.prepare(
           `SELECT previous_status,next_status,reason,actor_type,created_at FROM order_status_history WHERE order_id=? ORDER BY created_at DESC`,
         )
-          .bind(item.id)
-          .all<{
-            previous_status: string | null;
-            next_status: string;
-            reason: string | null;
-            actor_type: string;
-            created_at: number;
-          }>(),
+          .bind(item.id),
         c.env.DB.prepare(
           `SELECT id,amount,reason,status,created_at FROM refunds WHERE order_id=? ORDER BY created_at DESC`,
         )
-          .bind(item.id)
-          .all<{
-            id: string;
-            amount: number;
-            reason: string;
-            status: string;
-            created_at: number;
-          }>(),
+          .bind(item.id),
         c.env.DB.prepare(
           `SELECT id,visibility,body,author_id,created_at FROM order_notes WHERE order_id=? ORDER BY created_at DESC`,
         )
-          .bind(item.id)
-          .all<OrderNoteRow>(),
+          .bind(item.id),
         c.env.DB.prepare(
           `SELECT i.product_name,g.expires_at,g.status FROM order_items i LEFT JOIN products p ON p.id=i.product_id LEFT JOIN digital_access_grants g ON g.order_item_id=i.id
            WHERE i.order_id=? AND (p.catalog_type='digital' OR EXISTS(SELECT 1 FROM order_item_digital_snapshots ds WHERE ds.order_item_id=i.id)) ORDER BY i.rowid`,
         )
-          .bind(item.id)
-          .all<DigitalGrantRow>(),
-      ]);
-    const bookingPanel = await loadBookingOrderPanel(c.env, item.id);
+          .bind(item.id),
+      ]),
+      loadBookingOrderPanel(c.env, item.id),
+    ]);
     let customer: Record<string, string> = {};
     if (item.customer_snapshot_cipher) {
       try {
