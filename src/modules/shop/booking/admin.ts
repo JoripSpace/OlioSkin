@@ -1,3 +1,4 @@
+import { readBatch } from '../../../admin/read-batch.ts';
 import { readSchedule, type Schedule } from './schedule.ts';
 import type { Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -10,11 +11,11 @@ import { decryptJson, isSameOrigin, randomHex } from '../../../security.ts';
 import type { AppEnv } from '../../../types.ts';
 import { productCatalogHref } from '../../../admin/modules.ts';
 import {
-  addDays, bookingAttendanceLabels, isDate, isTime, kstDate, readBookingSettings, refundPercent,
+  addDays, bookingSettingsKey, parseStoredBookingSettings, bookingAttendanceLabels, isDate, isTime, kstDate, readBookingSettings, refundPercent,
   type BookingAttendance, type BookingClosure, type BookingProduct, type BookingSettings,
 } from './domain.ts';
 import {
-  bookingOrderSql, expireBookingOrders, listBookingProducts, loadBookingSettings, recordAttendance, saveBookingSettings,
+  bookingOrderSql, bookingProductsQuery, sortBookingProducts, expiredBookingQuery, expireSelectedBookings, loadBookingSettings, recordAttendance, saveBookingSettings,
   type BookingOrderRow, type RefundAccount,
 } from './service.ts';
 
@@ -63,14 +64,17 @@ export type BookingOrderPanel = { row: BookingOrderRow; settings: BookingSetting
 export type BookingCustomer = { email?: string; depositor?: string; memo?: string };
 
 export async function loadBookingOrderPanel(env: Bindings, orderId: string): Promise<BookingOrderPanel | null> {
-  const row = await env.DB.prepare(`${bookingOrderSql} WHERE o.id=?`).bind(orderId).first<BookingOrderRow & { refund_cipher?: string | null }>();
+  const row = await env.DB.prepare(`SELECT booking.*,
+    (SELECT refund_cipher FROM order_item_bookings WHERE order_id=booking.order_id LIMIT 1) refund_cipher,
+    (SELECT setting_value FROM site_settings WHERE setting_key=?) booking_settings
+    FROM (${bookingOrderSql} WHERE o.id=? LIMIT 1) booking`)
+    .bind(bookingSettingsKey,orderId).first<BookingOrderRow & { refund_cipher: string | null; booking_settings: string | null }>();
   if (!row) return null;
-  const extra = await env.DB.prepare('SELECT refund_cipher FROM order_item_bookings WHERE order_id=?').bind(orderId).first<{ refund_cipher: string | null }>();
   let refund: RefundAccount | null = null;
-  if (extra?.refund_cipher) {
-    try { refund = await decryptJson<RefundAccount>(extra.refund_cipher, env.DATA_ENCRYPTION_KEY); } catch { refund = null; }
+  if (row.refund_cipher) {
+    try { refund = await decryptJson<RefundAccount>(row.refund_cipher, env.DATA_ENCRYPTION_KEY); } catch { refund = null; }
   }
-  return { row, settings: await loadBookingSettings(env.DB), refund };
+  return { row, settings: parseStoredBookingSettings(row.booking_settings), refund };
 }
 
 export function renderBookingOrderPanel({ row, settings, refund }: BookingOrderPanel, customer: BookingCustomer = {}) {
@@ -237,19 +241,24 @@ export function registerBookingAdmin(app: Hono<AppEnv>) {
   });
 
   app.get(base + '/schedule', async c => {
-    await expireBookingOrders(c.env.DB);
-    const products = await listBookingProducts(c.env.DB, false);
+    const now = Date.now();
+    const [rows,expired] = await readBatch<[BookingProduct,{id:string}]>(c, [
+      bookingProductsQuery(c.env.DB,false), expiredBookingQuery(c.env.DB,now),
+    ]);
+    await expireSelectedBookings(c.env.DB,expired.results,now);
+    const products = sortBookingProducts(rows.results,c.get('adminSettings').admin_catalog_order);
     const schedule = await readSchedule(c.env.DB,products,c.req.query());
     return page(c, '예약 현황', schedulePath, () => scheduleView(schedule));
   });
 
   app.get(base + '/closures', async c => {
     const today = kstDate(Date.now());
-    const [{ results }, products] = await Promise.all([
+    const [{ results }, rows] = await readBatch<[BookingClosure & {product_name:string|null},BookingProduct]>(c, [
       c.env.DB.prepare(`SELECT c.*,p.name product_name FROM booking_closures c LEFT JOIN products p ON p.id=c.product_id WHERE c.closed_on>=? ORDER BY c.closed_on,c.session_time LIMIT 200`)
-        .bind(today).all<BookingClosure & { product_name: string | null }>(),
-      listBookingProducts(c.env.DB, false),
+        .bind(today),
+      bookingProductsQuery(c.env.DB,false),
     ]);
+    const products = sortBookingProducts(rows.results,c.get('adminSettings').admin_catalog_order);
     return page(c, '휴무일', base + '/closures', () => closureView(results, products, today, c.req.query('drawer') === 'add'));
   });
   app.post(base + '/closures', async c => {

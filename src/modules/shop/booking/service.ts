@@ -37,18 +37,26 @@ export async function saveBookingSettings(db: D1Database, settings: BookingSetti
 
 export type BookingCategory = { id: string; slug: string; name: string };
 
+export function bookingProductsQuery(db: D1Database, activeOnly: boolean) {
+  return db.prepare(`SELECT ${productColumns} ${productJoin}${activeOnly ? " AND p.status='active'" : " AND p.status<>'archived'"}
+      ORDER BY p.created_at,p.id LIMIT 200`);
+}
+
 export async function listBookingProducts(db: D1Database, activeOnly: boolean) {
   const [rows, orderRow] = await Promise.all([
-    db.prepare(`SELECT ${productColumns} ${productJoin}${activeOnly ? " AND p.status='active'" : " AND p.status<>'archived'"}
-      ORDER BY p.created_at,p.id LIMIT 200`).all<BookingProduct>(),
+    bookingProductsQuery(db,activeOnly).all<BookingProduct>(),
     db.prepare("SELECT setting_value FROM site_settings WHERE setting_key='admin_catalog_order'").first<{ setting_value: string }>(),
   ]);
-  if (!orderRow?.setting_value) return rows.results;
+  return sortBookingProducts(rows.results, orderRow?.setting_value);
+}
+
+export function sortBookingProducts(products: BookingProduct[], storedOrder?: string) {
+  if (!storedOrder) return products;
   try {
-    const order = JSON.parse(orderRow.setting_value);
-    if (!Array.isArray(order) || !order.length) return rows.results;
+    const order = JSON.parse(storedOrder);
+    if (!Array.isArray(order) || !order.length) return products;
     const rank = new Map(order.map((key, index) => [String(key), index]));
-    return [...rows.results].sort((a, b) => {
+    return [...products].sort((a, b) => {
       const ra = rank.get('product:' + a.id);
       const rb = rank.get('product:' + b.id);
       if (ra !== undefined && rb !== undefined) return ra - rb;
@@ -57,7 +65,7 @@ export async function listBookingProducts(db: D1Database, activeOnly: boolean) {
       return 0;
     });
   } catch {
-    return rows.results;
+    return products;
   }
 }
 
@@ -223,9 +231,19 @@ function cancelPendingStatements(db: D1Database, orderId: string, reason: string
 }
 
 /** 재고 예약이 없는 예약 주문은 상점 공통 만료 작업이 찾지 못하므로 따로 만료시킨다. */
+export function expiredBookingQuery(db: D1Database, now: number) {
+  return db.prepare(`SELECT o.id FROM orders o
+    WHERE o.workflow_status='pending_payment' AND o.reservation_expires_at<=?
+      AND EXISTS (SELECT 1 FROM order_item_bookings b WHERE b.order_id=o.id)
+    ORDER BY o.reservation_expires_at LIMIT 100`).bind(now);
+}
+
 export async function expireBookingOrders(db: D1Database, now = Date.now()) {
-  const { results } = await db.prepare(`SELECT DISTINCT o.id FROM orders o JOIN order_item_bookings b ON b.order_id=o.id
-    WHERE o.workflow_status='pending_payment' AND o.reservation_expires_at<=? ORDER BY o.reservation_expires_at LIMIT 100`).bind(now).all<{ id: string }>();
+  const { results } = await expiredBookingQuery(db,now).all<{id:string}>();
+  return expireSelectedBookings(db,results,now);
+}
+
+export async function expireSelectedBookings(db: D1Database, results: {id:string}[], now:number) {
   for (const { id } of results) {
     await db.batch(cancelPendingStatements(db, id, 'reservation_expired', 'system', now));
   }

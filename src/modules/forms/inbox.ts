@@ -1,4 +1,5 @@
 import { previewUser } from '../../../cms/extensions/preview-config.ts';
+import { readBatch } from '../../admin/read-batch.ts';
 import type { Context } from 'hono';
 import type { AppEnv } from '../../types.ts';
 import { adminHtml as html, tAdmin, withAdminLocale } from '../../admin/locale.ts';
@@ -66,12 +67,12 @@ export async function formInbox(c: Context<AppEnv>) {
     values.push(...Array(3).fill('%'+q+'%'));
   }
   const where = conditions.length ? ' WHERE '+conditions.join(' AND ') : '';
-  const [rows,count,options] = await Promise.all([
-    db.prepare('SELECT * FROM form_inbox'+where+' ORDER BY created_at DESC,id DESC,source LIMIT ? OFFSET ?').bind(...values,pageSize,(page-1)*pageSize).all<Entry>(),
-    db.prepare('SELECT COUNT(*) count FROM form_inbox'+where).bind(...values).first<{count:number}>(),
-    db.prepare("SELECT id,title FROM forms UNION SELECT 'site:'||category,category FROM inquiries ORDER BY title").all<{id:string;title:string}>(),
+  const [rows,count,options] = await readBatch<[Entry,{count:number},{id:string;title:string}]>(c, [
+    db.prepare('SELECT * FROM form_inbox'+where+' ORDER BY created_at DESC,id DESC,source LIMIT ? OFFSET ?').bind(...values,pageSize,(page-1)*pageSize),
+    db.prepare('SELECT COUNT(*) count FROM form_inbox'+where).bind(...values),
+    db.prepare("SELECT id,title FROM forms UNION SELECT 'site:'||category,category FROM inquiries ORDER BY title"),
   ]);
-  const total = count?.count || 0;
+  const total = count.results[0]?.count || 0;
   const title = status === 'received' ? '신규 접수' : status === 'reviewing' ? '처리 중' : '전체 제출 내역';
   return c.html(withAdminLocale(c.get('adminLocale'), () => adminLayout(tAdmin(title), html`
     ${adminListHeading(title,'홈페이지에서 받은 문의와 신청을 접수 순서대로 확인합니다.',total)}

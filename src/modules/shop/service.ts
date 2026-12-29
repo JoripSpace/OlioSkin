@@ -63,14 +63,19 @@ export type CheckoutPaymentMethod = {
   description: string;
 };
 
+export type CheckoutConfig = { provider: string; environment: string; status: string; enabled: number; public_client_key: string | null; credentials_cipher: string | null };
+export function checkoutConfigQuery(db: D1Database) {
+  return db.prepare(`SELECT provider,environment,status,enabled,public_client_key,credentials_cipher FROM shop_payment_provider_configs WHERE provider IN ('manual','toss_payments_v2','nicepay') ORDER BY sort_order,provider`);
+}
+
 export async function listCheckoutPaymentMethods(env: Bindings): Promise<CheckoutPaymentMethod[]> {
-  const [settings, configs] = await Promise.all([
-    readShopSettings(env.DB),
-    env.DB.prepare(`SELECT provider,environment,status,enabled,public_client_key,credentials_cipher FROM shop_payment_provider_configs WHERE provider IN ('manual','toss_payments_v2','nicepay') ORDER BY sort_order,provider`)
-      .all<{ provider: string; environment: string; status: string; enabled: number; public_client_key: string | null; credentials_cipher: string | null }>(),
-  ]);
+  const [settings, configs] = await Promise.all([readShopSettings(env.DB), checkoutConfigQuery(env.DB).all<CheckoutConfig>()]);
+  return checkoutMethodsFromRows(env, settings, configs.results);
+}
+
+export async function checkoutMethodsFromRows(env: Bindings, settings: Awaited<ReturnType<typeof readShopSettings>>, configs: CheckoutConfig[]) {
   const methods: CheckoutPaymentMethod[] = [];
-  for (const config of configs.results) {
+  for (const config of configs) {
     if (!config.enabled || !['configured', 'verified'].includes(config.status)) continue;
     if (config.provider === 'manual'
       && settings.bankName && settings.bankAccount && settings.bankHolder) {

@@ -1,3 +1,4 @@
+import type { NavigationData, navigationQueries } from './admin/navigation-data.ts';
 import type { AdminRole } from './admin/permissions.ts';
 import type { AdminLocale } from './admin/locale.ts';
 
@@ -34,6 +35,9 @@ export type AppEnv = {
     adminSessionHash: string;
     adminLocale: AdminLocale;
     adminActor: AdminActor;
+    adminNavigation: Promise<NavigationData> | undefined;
+    navigationPlan: ReturnType<typeof navigationQueries> | undefined;
+    adminSettings: Readonly<Record<string,string>>;
     userActor: UserActor;
     userSession: Promise<UserActor | null> | undefined;
     enabledModuleIds: ReadonlySet<string>;

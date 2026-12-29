@@ -109,11 +109,15 @@ export function shopSettingsToRows(settings: ShopSettings): Record<ShopSettingKe
   };
 }
 
-export async function readShopSettings(db: D1Database) {
+export function shopSettingsQuery(db: D1Database) {
   const placeholders = shopSettingKeys.map(() => '?').join(',');
-  const { results } = await db.prepare(
+  return db.prepare(
     `SELECT setting_key,setting_value FROM site_settings WHERE setting_key IN (${placeholders})`,
-  ).bind(...shopSettingKeys).all<{ setting_key: string; setting_value: string }>();
+  ).bind(...shopSettingKeys);
+}
+
+export async function readShopSettings(db: D1Database) {
+  const { results } = await shopSettingsQuery(db).all<{ setting_key: string; setting_value: string }>();
   return shopSettingsFromRows(Object.fromEntries(results.map((row) => [row.setting_key, row.setting_value])));
 }
 

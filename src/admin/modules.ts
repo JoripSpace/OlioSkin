@@ -711,9 +711,13 @@ export async function readEnabledModuleIds(db?: D1Database) {
       "SELECT setting_value FROM site_settings WHERE setting_key='enabled_modules'",
     )
     .first<{ setting_value: string }>();
-  if (!row) return new Set(enabledModuleIds);
+  return parseEnabledModuleIds(row?.setting_value);
+}
+
+export function parseEnabledModuleIds(raw: string | undefined) {
+  if (!raw) return new Set(enabledModuleIds);
   try {
-    const value = JSON.parse(row.setting_value);
+    const value = JSON.parse(raw);
     if (
       !Array.isArray(value) ||
       value.some((item) => typeof item !== "string")

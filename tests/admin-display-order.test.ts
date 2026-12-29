@@ -15,7 +15,7 @@ function fixture() {
         values: [] as string[],
         bind(...params: string[]) { this.values = params; return this; },
         async first() {
-          if (sql.includes('FROM admin_sessions')) return actor;
+          if (sql.includes('FROM admin_sessions')) return { ...actor, admin_settings: JSON.stringify(Object.fromEntries(settings)) };
           if (sql.includes("setting_key='enabled_modules'")) return { setting_value: settings.get('enabled_modules') };
           return null;
         },
@@ -27,7 +27,7 @@ function fixture() {
         },
       };
     },
-    async batch(statements: {run(): void}[]) { statements.forEach(statement => statement.run()); },
+    async batch(statements: {run(): void}[]) { return statements.map(statement => { statement.run(); return { results: [] }; }); },
   };
   const env = { DB, SESSION_HASH_SALT: 'local-test' };
   const request = (path: string, data?: object) => app.request('http://localhost' + path, {

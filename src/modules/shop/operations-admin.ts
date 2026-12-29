@@ -1,3 +1,4 @@
+import { readBatch } from '../../admin/read-batch.ts';
 import { withAdminLocale, tAdmin } from '../../admin/locale.ts';
 import { Hono } from 'hono';
 import { auditFor } from '../../admin/audit.ts';
@@ -7,11 +8,11 @@ import { decryptJson, encryptJson, isSameOrigin, randomHex } from '../../securit
 import type { AppEnv } from '../../types.ts';
 import { hasPermission } from '../../admin/permissions.ts';
 import { returnStatusTransitions, legacyOrderStatus, type OrderStatus } from './domain.ts';
-import { confirmManualPayment, listCheckoutPaymentMethods } from './service.ts';
+import { confirmManualPayment, listCheckoutPaymentMethods, checkoutConfigQuery, checkoutMethodsFromRows, type CheckoutConfig } from './service.ts';
 import { decryptNicePayCredentials, validNicePayClientId } from './payment.ts';
 import { processCommerceAccessOutbox } from './entitlements.ts';
 import { paymentsPage, returnsPage, shippingPage, shopDashboardPage, shopSettingsPage, taxesPage, variantsPage, type EvidenceRequestRow, type PaymentEventRow, type PaymentProviderConfigRow, type ReturnOrderItemRow, type ReturnOrderRow, type ReturnRequestRow, type ShippingMethodRow, type TaxRateRow, type VariantAdminRow, type VariantProductRow } from './operations.ts';
-import { readShopSettings, shopSettingKeys, shopSettingsToRows, type ShopSettings } from './settings.ts';
+import { readShopSettings, shopSettingsQuery, shopSettingsFromRows, shopSettingKeys, shopSettingsToRows, type ShopSettings } from './settings.ts';
 
 function checkbox(value: unknown) {
   return value === true || value === 'on' || value === '1';
@@ -93,7 +94,7 @@ export function registerShopOperationsPages(app: Hono<AppEnv>) {
     if (denied) return denied;
     const seoulDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     const dayStart = new Date(`${seoulDate}T00:00:00+09:00`).getTime();
-    const [metrics, settings, paymentMethods] = await Promise.all([
+    const [summary, store, configs] = await readBatch<[Record<string,number>, {setting_key:string;setting_value:string}, CheckoutConfig]>(c, [
       c.env.DB.prepare(`SELECT
         (SELECT COUNT(*) FROM orders WHERE created_at>=?) todayOrders,
         (SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='paid' AND paid_at>=?) todaySales,
@@ -103,10 +104,13 @@ export function registerShopOperationsPages(app: Hono<AppEnv>) {
         (SELECT COUNT(*) FROM return_requests WHERE status IN ('requested','approved','collecting','received')) serviceRequests,
         (SELECT COUNT(*) FROM products WHERE catalog_type='physical' AND stock_quantity-reserved_quantity<=MAX(0, low_stock_threshold)) lowStock,
         (SELECT COUNT(*) FROM payments WHERE status='failed') failedPayments,
-        (SELECT COUNT(*) FROM payment_events WHERE status='rejected') rejectedWebhooks`).bind(dayStart, dayStart).first<Record<string, number | string | null>>(),
-      readShopSettings(c.env.DB),
-      listCheckoutPaymentMethods(c.env),
+        (SELECT COUNT(*) FROM payment_events WHERE status='rejected') rejectedWebhooks`).bind(dayStart, dayStart),
+      shopSettingsQuery(c.env.DB),
+      checkoutConfigQuery(c.env.DB),
     ]);
+    const metrics = summary.results[0];
+    const settings = shopSettingsFromRows(Object.fromEntries(store.results.map(r => [r.setting_key,r.setting_value])));
+    const paymentMethods = await checkoutMethodsFromRows(c.env, settings, configs.results);
     return c.html(withAdminLocale(c.get('adminLocale'), () => shopDashboardPage({
       todayOrders: Number(metrics?.todayOrders || 0), todaySales: Number(metrics?.todaySales || 0),
       pendingPayments: Number(metrics?.pendingPayments || 0), preparing: Number(metrics?.preparing || 0),
@@ -118,11 +122,13 @@ export function registerShopOperationsPages(app: Hono<AppEnv>) {
   app.get('/admin/shop/payments', async (c) => {
     const denied = await requireModulePage(c, 'shop') || await requirePagePermission(c, 'payments.read');
     if (denied) return denied;
-    const [settings, configs, events] = await Promise.all([
-      readShopSettings(c.env.DB),
-      c.env.DB.prepare(`SELECT provider,environment,status,enabled,public_client_key,last_tested_at,last_test_status,last_error_code,last_webhook_at,credentials_cipher FROM shop_payment_provider_configs WHERE provider IN ('manual','webhook','toss_payments_v2','nicepay') ORDER BY sort_order,provider`).all<(PaymentProviderConfigRow & { credentials_cipher?: string | null })>(),
-      c.env.DB.prepare(`SELECT provider,provider_event_id,event_type,amount,status,rejection_reason,created_at FROM payment_events ORDER BY created_at DESC LIMIT 100`).all<PaymentEventRow>(),
+    type Provider = PaymentProviderConfigRow & { credentials_cipher?: string | null };
+    const [store, configs, events] = await readBatch<[{setting_key:string;setting_value:string},Provider,PaymentEventRow]>(c, [
+      shopSettingsQuery(c.env.DB),
+      c.env.DB.prepare(`SELECT provider,environment,status,enabled,public_client_key,last_tested_at,last_test_status,last_error_code,last_webhook_at,credentials_cipher FROM shop_payment_provider_configs WHERE provider IN ('manual','webhook','toss_payments_v2','nicepay') ORDER BY sort_order,provider`),
+      c.env.DB.prepare(`SELECT provider,provider_event_id,event_type,amount,status,rejection_reason,created_at FROM payment_events ORDER BY created_at DESC LIMIT 100`),
     ]);
+    const settings = shopSettingsFromRows(Object.fromEntries(store.results.map(r => [r.setting_key,r.setting_value])));
     const state=c.req.query('status');
     const nicepayConfig = configs.results.find((row) => row.provider === 'nicepay');
     let nicepayCredentials: Awaited<ReturnType<typeof decryptNicePayCredentials>> = {};
@@ -233,10 +239,10 @@ export function registerShopOperationsPages(app: Hono<AppEnv>) {
   app.get('/admin/shop/variants', async (c) => {
     const denied = await requireModulePage(c, 'shop');
     if (denied) return denied;
-    const [products, variants] = await Promise.all([
+    const [products, variants] = await readBatch<[VariantProductRow,VariantAdminRow]>(c, [
       // Checkout supports option combinations only for shipped goods.
-      c.env.DB.prepare(`SELECT id,name,stock_quantity FROM products WHERE status<>'archived' AND catalog_type='physical' ORDER BY name`).all<VariantProductRow>(),
-      c.env.DB.prepare(`SELECT v.id,v.product_id,p.name product_name,v.sku,v.option_values_json,v.price_adjustment,v.stock_quantity,v.reserved_quantity,v.status FROM product_variants v JOIN products p ON p.id=v.product_id ORDER BY p.name,v.created_at`).all<VariantAdminRow>(),
+      c.env.DB.prepare(`SELECT id,name,stock_quantity FROM products WHERE status<>'archived' AND catalog_type='physical' ORDER BY name`),
+      c.env.DB.prepare(`SELECT v.id,v.product_id,p.name product_name,v.sku,v.option_values_json,v.price_adjustment,v.stock_quantity,v.reserved_quantity,v.status FROM product_variants v JOIN products p ON p.id=v.product_id ORDER BY p.name,v.created_at`),
     ]);
     const status = c.req.query('status');
     const message = status === 'created' ? '옵션을 추가했습니다.' : status === 'archived' ? '옵션을 보관했습니다.' : status === 'stock' ? '옵션 재고 합계는 상품 총 재고를 넘을 수 없습니다.' : '';
@@ -403,7 +409,13 @@ export function registerShopOperationsPages(app: Hono<AppEnv>) {
   app.get('/admin/shop/taxes',async c=>{
     const denied=await requireModulePage(c,'shop')||await requirePagePermission(c,'shop.settings.manage')||await requirePagePermission(c,'customer_data.read');
     if(denied)return denied;
-    const [settings,rates,evidenceRows]=await Promise.all([readShopSettings(c.env.DB),c.env.DB.prepare(`SELECT r.id,c.name class_name,c.code,r.rate_basis_points,r.prices_include_tax,r.shipping_taxable,r.enabled FROM tax_rates r JOIN tax_classes c ON c.id=r.tax_class_id ORDER BY r.priority,r.created_at`).all<TaxRateRow>(),c.env.DB.prepare(`SELECT e.id,e.order_id,o.order_number,e.request_type,e.status,e.request_cipher,e.issued_reference,e.created_at FROM order_evidence_requests e JOIN orders o ON o.id=e.order_id ORDER BY e.created_at DESC LIMIT 500`).all<{id:string;order_id:string;order_number:string;request_type:string;status:string;request_cipher:string;issued_reference:string|null;created_at:number}>()]);
+    type Evidence = {id:string;order_id:string;order_number:string;request_type:string;status:string;request_cipher:string;issued_reference:string|null;created_at:number};
+    const [store,rates,evidenceRows]=await readBatch<[{setting_key:string;setting_value:string},TaxRateRow,Evidence]>(c,[
+      shopSettingsQuery(c.env.DB),
+      c.env.DB.prepare(`SELECT r.id,c.name class_name,c.code,r.rate_basis_points,r.prices_include_tax,r.shipping_taxable,r.enabled FROM tax_rates r JOIN tax_classes c ON c.id=r.tax_class_id ORDER BY r.priority,r.created_at`),
+      c.env.DB.prepare(`SELECT e.id,e.order_id,o.order_number,e.request_type,e.status,e.request_cipher,e.issued_reference,e.created_at FROM order_evidence_requests e JOIN orders o ON o.id=e.order_id ORDER BY e.created_at DESC LIMIT 500`),
+    ]);
+    const settings = shopSettingsFromRows(Object.fromEntries(store.results.map(r => [r.setting_key,r.setting_value])));
     const evidence:EvidenceRequestRow[]=[];for(const row of evidenceRows.results){try{const request=await decryptJson<{identifier?:string;email?:string}>(row.request_cipher,c.env.DATA_ENCRYPTION_KEY);evidence.push({...row,identifier:request.identifier??'',email:request.email??''});}catch{evidence.push({...row,identifier:'복호화 오류',email:''});}}
     const state=c.req.query('status');
     return c.html(withAdminLocale(c.get('adminLocale'), () => taxesPage(settings,rates.results,evidence,state==='created'?'세율을 추가했습니다.':state==='evidence'?'증빙 상태를 변경했습니다.':'',c.req.query('drawer')==='add')));

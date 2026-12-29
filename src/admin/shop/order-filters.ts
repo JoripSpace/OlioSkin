@@ -68,7 +68,7 @@ export function parseOrderFilters(query: Record<string, string>, enabledTypes: r
   if (statuses.length) {
     const selected = 'o.workflow_status IN (' + statuses.map(() => '?').join(',') + ')';
     clauses.push(group === 'cancel' && !status
-      ? '(' + selected + " OR EXISTS(SELECT 1 FROM refunds r WHERE r.order_id=o.id AND r.status='requested'))"
+      ? '(' + selected + " OR o.id IN (SELECT order_id FROM refunds WHERE status='requested'))"
       : selected);
     values.push(...statuses);
   }

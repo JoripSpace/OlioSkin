@@ -16,14 +16,8 @@ export function parseAdminLocale(value: unknown): AdminLocale | undefined {
   return value === 'ko' || value === 'en' ? value : undefined;
 }
 
-export async function readAdminLocale(c: Context<AppEnv>, username?: string): Promise<AdminLocale> {
-  if (username) {
-    const row = await c.env.DB.prepare('SELECT interface_locale FROM admin_accounts WHERE username=?')
-      .bind(username).first<{ interface_locale: string | null }>();
-    const stored = parseAdminLocale(row?.interface_locale);
-    if (stored) return stored;
-  }
-  return parseAdminLocale(getCookie(c, cookieName)) ?? 'ko';
+export function readAdminLocale(c: Context<AppEnv>, stored?: string | null): AdminLocale {
+  return parseAdminLocale(stored) ?? parseAdminLocale(getCookie(c, cookieName)) ?? 'ko';
 }
 
 export async function saveAdminLocale(c: Context<AppEnv>, locale: AdminLocale, username?: string) {

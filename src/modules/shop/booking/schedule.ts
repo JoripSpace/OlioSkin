@@ -103,8 +103,21 @@ export async function readSchedule(db:D1Database, products:BookingProduct[], que
   const from=requested[0] || today.slice(0,7)+'-01';
   const horizon=addDays(today,Math.max(0,...products.map(p=>p.book_ahead_days)));
   const to=requested.at(-1) || monthDays(horizon.slice(0,7)).at(-1)!;
-  const closed=await db.prepare('SELECT product_id,closed_on,session_time FROM booking_closures WHERE closed_on BETWEEN ? AND ?')
-    .bind(from,to).all<BookingClosure>();
+  // Group shared capacity before counting so one order with several items counts once.
+  const occupancy=(dates:string[])=>db.prepare(`SELECT MIN(b.product_id) product_id,d.capacity_group,b.visit_date,b.session_time,
+      SUM(b.quantity) booked,COUNT(DISTINCT b.order_id) orders
+    FROM order_item_bookings b JOIN orders o ON o.id=b.order_id JOIN product_booking_details d ON d.product_id=b.product_id
+    WHERE b.visit_date BETWEEN ? AND ? AND ${holdingSql}
+    GROUP BY d.capacity_group,CASE WHEN d.capacity_group='' THEN b.product_id END,b.visit_date,b.session_time`)
+    .bind(dates[0],dates.at(-1)!,now).all<Occupancy>();
+  // A closure may move the next operating day into another month. In that
+  // case only, re-read occupancy for that month. Never scan the full horizon.
+  const predicted = month || nextOperatingDate(products,today,horizon,now,new Map()).slice(0,7);
+  const [closed, predictedCounts] = await Promise.all([
+    db.prepare('SELECT product_id,closed_on,session_time FROM booking_closures WHERE closed_on BETWEEN ? AND ?')
+      .bind(from,to).all<BookingClosure>(),
+    occupancy(monthDays(predicted)),
+  ]);
   const closures=new Map<string,BookingClosure[]>();
   for (const row of closed.results) {
     const list=closures.get(row.closed_on) ?? [];
@@ -113,13 +126,7 @@ export async function readSchedule(db:D1Database, products:BookingProduct[], que
   }
   const selected=date || nextOperatingDate(products,month?from:today,month?to:horizon,now,closures);
   const dates=monthDays(selected.slice(0,7));
-  // Group shared capacity before counting so one order with several items counts once.
-  const counts=await db.prepare(`SELECT MIN(b.product_id) product_id,d.capacity_group,b.visit_date,b.session_time,
-      SUM(b.quantity) booked,COUNT(DISTINCT b.order_id) orders
-    FROM order_item_bookings b JOIN orders o ON o.id=b.order_id JOIN product_booking_details d ON d.product_id=b.product_id
-    WHERE b.visit_date BETWEEN ? AND ? AND ${holdingSql}
-    GROUP BY d.capacity_group,CASE WHEN d.capacity_group='' THEN b.product_id END,b.visit_date,b.session_time`)
-    .bind(dates[0],dates.at(-1)!,now).all<Occupancy>();
+  const counts = selected.startsWith(predicted) ? predictedCounts : await occupancy(dates);
   return buildSchedule(products,dates,selected,now,closures,counts.results);
 }
 export type Schedule = Awaited<ReturnType<typeof readSchedule>>;
