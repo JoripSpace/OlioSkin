@@ -1,47 +1,38 @@
 import type {Context,Hono} from 'hono'
-import {readEnabledModuleIds} from '../src/admin/modules.ts'
-import {formAvailability} from '../src/modules/forms/service.ts'
-import {boardPostOrder,publicPostClause} from '../src/modules/posts/boards.ts'
+import type {PageContent} from '../cms/extensions/page-content.ts'
+import {createCmsClient} from '../src/cms/client.ts'
 import type {AppEnv} from '../src/types.ts'
 
-type FormRow=Parameters<typeof formAvailability>[0]
-type Order=Parameters<typeof boardPostOrder>[0]
-type PostRow={slug:string;category:string|null;title:string;excerpt:string|null;image_key:string|null;image_alt:string|null}
-const PAGE_SIZE=24
 const FORM='consultation'
 
-const marks=(items:readonly string[])=>items.map(()=>'?').join(',')
-
-async function readPosts(db:D1Database,board:Order&{slug:string}){
- const open=publicPostClause(board.slug)
- const {results}=await db.prepare(
-  `SELECT slug,category,title,excerpt,image_key,image_alt FROM posts
-   WHERE ${open.sql} AND visibility='public' ORDER BY ${boardPostOrder(board)} LIMIT ?`
- ).bind(...open.values,PAGE_SIZE).all<PostRow>()
- return results.map(row=>({slug:row.slug,category:row.category||'',title:row.title,excerpt:row.excerpt||'',imageKey:row.image_key||'',imageAlt:row.image_alt||''}))
-}
-function formData(row:FormRow){
- return {slug:row.slug,title:row.title,description:row.description,fields:JSON.parse(row.fields_json),consentText:row.consent_text,version:row.updated_at,state:formAvailability(row)}
-}
-async function readContent(db:D1Database,slugs:readonly string[]){
- const [modules,boards,form]=await Promise.all([
-  readEnabledModuleIds(db),
-  db.prepare(`SELECT slug,default_sort FROM boards WHERE enabled=1 AND member_only=0 AND paid_access_enabled=0 AND slug IN (${marks(slugs)})`)
-   .bind(...slugs).all<Order&{slug:string}>(),
-  db.prepare('SELECT * FROM forms WHERE slug=? AND enabled=1').bind(FORM).first<FormRow>(),
- ])
- const lists=modules.has('posts')?await Promise.all(boards.results.map(async board=>['boards/'+board.slug+'/posts?pageSize='+PAGE_SIZE,await readPosts(db,board)] as const)):[]
- return {...Object.fromEntries(lists),...(form&&modules.has('forms')?{['forms/'+FORM]:formData(form)}:{})}
-}
-async function readProducts(app:Hono<AppEnv>,c:Context<AppEnv>){
- const res=await app.request(new Request(new URL('/api/cms/v1/products',c.req.url)),undefined,c.env)
- return res.ok?{products:(await res.json() as {data:unknown}).data}:{}
-}
-// 화면에 쓰는 글을 페이지에 함께 담는다. 담지 못한 항목은 화면에서 다시 요청한다.
-export async function withContent(app:Hono<AppEnv>,c:Context<AppEnv>,page:string,slugs:readonly string[],shop=false){
- const parts=await Promise.all([readContent(c.env.DB,slugs),shop?readProducts(app,c):{}].map(async part=>{
+// 화면의 요청 경로와 같은 이름으로 담아, 담긴 항목은 화면에서 다시 요청하지 않는다.
+async function readContent(app:Hono<AppEnv>,c:Context<AppEnv>,slugs:readonly string[],shop:boolean){
+ const baseUrl=new URL(c.req.url).origin
+ // 같은 워커의 공개 API를 부른다. 방문자 쿠키는 넘기지 않아 공개 글만 받는다.
+ const request=async(url:string|URL|Request,init?:RequestInit)=>app.request(String(url),{headers:init?.headers},c.env)
+ const page=async()=>{
+  const res=await request(`${baseUrl}/api/cms/v1/page-content?boards=${slugs.join(',')}&form=${FORM}`)
+  if(!res.ok)throw new Error('cms_request_failed:'+res.status)
+  const {boards,form}=(await res.json() as {data:PageContent}).data
+  return {...Object.fromEntries(Object.entries(boards).map(([slug,posts])=>[`boards/${slug}/posts?pageSize=24`,posts])),...(form?{['forms/'+FORM]:form}:{})}
+ }
+ const products=async()=>({products:(await createCmsClient({baseUrl,fetch:request}).products()).data})
+ const parts=await Promise.all([page(),shop?products():{}].map(async part=>{
   try{return await part}catch(error){console.error('first-load',error);return {}}
  }))
- const json=JSON.stringify(Object.assign({},...parts)).replace(/</g,'\\u003c')
- return page+'<script type="application/json" id="first-load">'+json+'</script>'
+ return Object.assign({},...parts)
+}
+// 화면을 먼저 보내고 글을 이어서 보낸다. 담지 못한 항목은 화면에서 다시 요청한다.
+export function withContent(app:Hono<AppEnv>,c:Context<AppEnv>,page:string,slugs:readonly string[],shop=false){
+ const encoder=new TextEncoder()
+ const content=readContent(app,c,slugs,shop)
+ const body=new ReadableStream<Uint8Array>({
+  async start(controller){
+   controller.enqueue(encoder.encode(page))
+   const json=JSON.stringify(await content).replace(/</g,'\\u003c')
+   controller.enqueue(encoder.encode('<script type="application/json" id="first-load">'+json+'</script>'))
+   controller.close()
+  },
+ })
+ return c.body(body,200,{'Content-Type':'text/html; charset=UTF-8','Cache-Control':'max-age=0, must-revalidate'})
 }

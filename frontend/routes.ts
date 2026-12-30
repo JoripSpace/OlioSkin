@@ -5,7 +5,7 @@ import {withContent} from './first-load.ts'
 const BOARDS=[...PAGE.matchAll(/data-board="([^"]+)"/g)].map(found=>found[1])
 export function registerFrontend(app:Hono<AppEnv>){
 const assets=ASSETS
-app.get('/',async c=>c.html(await withContent(app,c,PAGE,BOARDS,true),200,{'Cache-Control':'max-age=0, must-revalidate'}))
+app.get('/',c=>withContent(app,c,PAGE,BOARDS,true))
 app.get('*',(c,next)=>{
  const a=assets[c.req.path]
  if(!Object.hasOwn(assets,c.req.path))return next()

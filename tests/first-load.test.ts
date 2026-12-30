@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {Hono} from 'hono'
+import {registerPageContent} from '../cms/extensions/page-content.ts'
 import {withContent} from '../frontend/first-load.ts'
 import {readEnabledModuleIds} from '../src/admin/modules.ts'
 import {registerCmsDeliveryApi} from '../src/cms/delivery.ts'
@@ -24,13 +25,14 @@ function site(){
  sqlite.prepare("INSERT OR REPLACE INTO forms(id,slug,title,description,kind,fields_json,consent_text,enabled,created_at,updated_at) VALUES('consultation','consultation','상담','설명','consultation','[]','동의',1,?,?)").run(now,now)
  modules(sqlite,['posts','forms','shop'])
  const app=new Hono<AppEnv>()
- app.get('/',async c=>c.html(await withContent(app,c,'<main></main>',['open-list','recent','members','missing'],true)))
+ app.get('/',c=>withContent(app,c,'<main></main>',['open-list','recent','members','missing'],true))
  app.use('*',async(c,next)=>{c.set('enabledModuleIds',await readEnabledModuleIds(c.env.DB));await next()})
- registerCmsDeliveryApi(app);registerApplicationForms(app)
+ registerCmsDeliveryApi(app);registerApplicationForms(app);registerPageContent(app)
  const env={DB:db} as AppEnv['Bindings']
  const content=async()=>{const res=await app.request('/',{},env),html=await res.text();return {status:res.status,html,data:JSON.parse(html.match(/id="first-load">(.*?)<\/script>/s)![1])}}
  const api=async(path:string)=>(await (await app.request('/api/cms/v1/'+path,{},env)).json() as {data:any}).data
- return {sqlite,content,api}
+ const status=async(path:string)=>(await app.request('/api/cms/v1/'+path,{},env)).status
+ return {sqlite,content,api,status}
 }
 const part=(source:Record<string,unknown>,keys:string[])=>Object.fromEntries(keys.map(key=>[key,source[key]]))
 
@@ -64,4 +66,29 @@ test('DB를 읽지 못해도 페이지는 보낸다',async t=>{
  const {status,html,data}=await content()
  assert.equal(status,200);assert.ok(html.startsWith('<main></main>'))
  assert.deepEqual(Object.keys(data).filter(key=>/^(boards|forms)/.test(key)),[])
+})
+test('잘못된 게시판 이름과 너무 많은 게시판은 거절한다',async()=>{
+ const {status}=site()
+ assert.equal(await status('page-content?boards=open-list'),200)
+ assert.equal(await status("page-content?boards=a'b"),400)
+ assert.equal(await status('page-content?boards='+Array.from({length:21},(_,i)=>'b'+i).join(',')),400)
+})
+test('글을 기다리지 않고 화면부터 보낸다',async()=>{
+ const {db}=memoryD1(),app=new Hono<AppEnv>()
+ let open=()=>{}
+ const wait=new Promise<void>(resolve=>{open=resolve})
+ app.get('/',c=>withContent(app,c,'<main></main>',['open-list']))
+ app.get('/api/cms/v1/*',async c=>{await wait;return c.json({data:{boards:{},form:null}})})
+ const res=await app.request('/',{},{DB:db} as AppEnv['Bindings']),reader=res.body!.getReader(),text=new TextDecoder()
+ assert.match(res.headers.get('content-type')||'',/^text\/html/)
+ assert.equal(text.decode((await reader.read()).value),'<main></main>')
+ open()
+ assert.match(text.decode((await reader.read()).value),/id="first-load">/)
+})
+test('방문자 쿠키를 공개 API에 넘기지 않는다',async()=>{
+ const {db}=memoryD1(),app=new Hono<AppEnv>(),cookies:Array<string|undefined>=[]
+ app.get('/',c=>withContent(app,c,'<main></main>',['open-list']))
+ app.get('/api/cms/v1/*',c=>{cookies.push(c.req.header('Cookie'));return c.json({data:{boards:{},form:null}})})
+ await (await app.request('/',{headers:{Cookie:'session=abc'}},{DB:db} as AppEnv['Bindings'])).text()
+ assert.deepEqual(cookies,[undefined])
 })
